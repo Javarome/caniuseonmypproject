@@ -14,12 +14,12 @@ export class AppRoot extends Component {
     h1 a { color: var(--text); }
     h1 em { font-style: normal; color: var(--accent); }
     .layout { display: grid; grid-template-columns: 340px 1fr; gap: 1.25rem; align-items: start; flex: 1; }
-    aside { position: sticky; top: 0.5rem; }
+    aside { scroll-margin-top: 1rem; }
     main { min-width: 0; }
     footer { font-size: 0.8rem; color: var(--muted); text-align: center; padding: 1rem 0 0.5rem; }
     @media (max-width: 860px) {
       .layout { grid-template-columns: 1fr; }
-      aside { position: static; order: 2; scroll-margin-top: 1rem; }
+      aside { order: 2; }
     }
   `
 

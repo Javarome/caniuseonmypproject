@@ -1,6 +1,7 @@
 import { store } from '../state/store'
 import { esc, inlineMarkdown, percent } from '../util/html'
 import { Component } from './base'
+import { icon } from './icons'
 import { LEVEL_LABEL, verdictBadge } from './verdict'
 import type { Level } from '../data/support'
 
@@ -42,14 +43,14 @@ export class FeatureDetail extends Component {
     const id = this.getAttribute('feature') ?? ''
     const f = store.db.features[id]
     if (!f) {
-      this.root.innerHTML = `<a class="button back" href="#/">← All features</a><div class="card">Unknown feature <code>${esc(id)}</code>.</div>`
+      this.root.innerHTML = `<a class="button back" href="#/">${icon('arrowLeft')} All features</a><div class="card">Unknown feature <code>${esc(id)}</code>.</div>`
       return
     }
     const s = store.support(id)
     const used = store.project.features.includes(id)
     const notes = Object.entries(f.notesByNum)
     this.root.innerHTML = `
-      <a class="button back" href="#/">← All features</a>
+      <a class="button back" href="#/">${icon('arrowLeft')} All features</a>
       <header class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>

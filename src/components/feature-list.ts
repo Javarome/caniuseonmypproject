@@ -4,6 +4,7 @@ import { formatVersions } from '../data/targets'
 import { store, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
+import { icon } from './icons'
 import { LEVEL_LABEL, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
 
 const PAGE = 100
@@ -13,14 +14,15 @@ const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
 export class FeatureList extends Component {
   static styles = `
     :host { display: flex; flex-direction: column; gap: 1rem; }
-    .toolbar { padding: 0.85rem; display: flex; flex-direction: column; gap: 0.7rem; position: sticky; top: 0.5rem; z-index: 1; }
+    .sticky { position: sticky; top: 0; z-index: 1; padding-top: 0.5rem; margin-top: -0.5rem; background: var(--bg); }
+    .toolbar { padding: 0.85rem; display: flex; flex-direction: column; gap: 0.7rem; }
     .search { font-size: 1.05rem; padding: 0.6em 0.8em; }
     .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
     .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
     .seg button { border: 0; border-radius: 0; border-left: 1px solid var(--border); font-size: 0.83rem; }
     .seg button:first-child { border-left: 0; }
     .seg button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-    .filters select { width: auto; font-size: 0.83rem; padding: 0.3em 0.5em; }
+    .filters select { width: auto; font-size: 0.83rem; padding: 0.3em 2em 0.3em 0.5em; background-position: right 0.5em center; }
     .toggle { display: inline-flex; gap: 0.35em; align-items: center; }
     .toggle-label { all: unset; font-size: 0.83rem; cursor: pointer; }
     .summary { font-size: 0.9rem; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
@@ -41,7 +43,7 @@ export class FeatureList extends Component {
       .right, .meta { grid-column: 2; }
     }
     .project-link { display: none; }
-    @media (max-width: 860px) { .project-link { display: block; } .toolbar { position: static; } }
+    @media (max-width: 860px) { .project-link { display: block; } .sticky { position: static; } }
     .more { padding: 0.8rem; text-align: center; }
     .empty { padding: 2rem; text-align: center; }
   `
@@ -65,7 +67,7 @@ export class FeatureList extends Component {
     const noTargets = !store.targets.targets.length
 
     this.root.innerHTML = `
-      <div class="toolbar card">
+      <div class="sticky"><div class="toolbar card">
         <a href="#" id="edit-project" class="project-link small">Checking against <strong>${esc(project.name)}</strong> (${store.targets.targets.length} browser versions) · edit ↓</a>
         <input type="search" id="search" class="search" placeholder="Can I use… (e.g. container queries, :has, fetch)" value="${esc(ui.search)}" autocomplete="off" aria-label="Search features">
         <div class="filters">
@@ -81,7 +83,7 @@ export class FeatureList extends Component {
           </select>
           <span class="toggle"><input type="checkbox" id="only-used" ${ui.onlyUsed ? 'checked' : ''}><label for="only-used" class="toggle-label">★ Used by ${esc(project.name)} (${used.size})</label></span>
         </div>
-      </div>
+      </div></div>
 
       ${noTargets ? `<div class="card summary error">This project has no browser targets: define a Browserslist query to check support.</div>` : ''}
       ${usedSupports.length ? this.renderUsedSummary(usedSupports) : ''}
@@ -90,7 +92,7 @@ export class FeatureList extends Component {
         ${
           shown.length
             ? `<ul>${shown.slice(0, this.limit).map(s => this.renderRow(s, used.has(s.id))).join('')}</ul>
-               ${shown.length > this.limit ? `<div class="more"><button id="more">Show ${Math.min(PAGE, shown.length - this.limit)} more of ${shown.length - this.limit}</button></div>` : ''}`
+               ${shown.length > this.limit ? `<div class="more"><button id="more">${icon('chevronDown')} Show ${Math.min(PAGE, shown.length - this.limit)} more of ${shown.length - this.limit}</button></div>` : ''}`
             : `<p class="empty muted">${ui.onlyUsed && !used.size ? 'Star features (☆) to mark them as used by this project.' : 'No feature matches.'}</p>`
         }
       </div>

@@ -2,6 +2,7 @@ import { extractQuery, formatVersions, groupTargets, PRESETS } from '../data/tar
 import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
+import { icon } from './icons'
 
 /** Project picker and editor of the project's browser targets */
 export class ProjectEditor extends Component {
@@ -43,7 +44,7 @@ export class ProjectEditor extends Component {
             <select id="project" aria-label="Current project">
               ${store.projects.map(p => `<option value="${esc(p.id)}" ${p.id === project.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
             </select>
-            <button id="add" title="New project">＋ New</button>
+            <button id="add" title="New project">${icon('plus')} New</button>
           </div>
         </div>
         <div>
@@ -65,8 +66,8 @@ export class ProjectEditor extends Component {
           <input type="file" id="config-file" accept=".json,.browserslistrc,text/plain,application/json">
         </div>
         <div class="row">
-          <button id="share" title="Copy a link that opens this project on another computer">🔗 Share</button>
-          <button id="delete" class="danger" title="Delete this project">Delete</button>
+          <button id="share" title="Copy a link that opens this project on another computer">${icon('link')} Share</button>
+          <button id="delete" class="danger" title="Delete this project">${icon('trash')} Delete</button>
           <span class="toast" aria-live="polite">${esc(this.message)}</span>
         </div>
       </section>
@@ -92,8 +93,8 @@ export class ProjectEditor extends Component {
         <label>All projects</label>
         <p class="help" style="margin:0">Projects are only stored in this browser. Export them to back them up or share them with your team.</p>
         <div class="row">
-          <button id="export">⬇ Export</button>
-          <button id="import">⬆ Import</button>
+          <button id="export">${icon('download')} Export</button>
+          <button id="import">${icon('upload')} Import</button>
           <input type="file" id="import-file" accept=".json,application/json">
         </div>
       </section>
