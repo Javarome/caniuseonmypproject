@@ -147,6 +147,17 @@ label {
   font-weight: 600;
   white-space: nowrap;
 }
+.src-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border-radius: 4px;
+  padding: 0.05em 0.4em;
+  vertical-align: middle;
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
 .badge small {
   font-weight: 400;
   opacity: 0.85;

@@ -117,7 +117,7 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
   let targetedUsage = 0
   let supportedUsage = 0
   let failing = 0
-  let hasUnknown = false
+  let known = 0
   let hasPartial = false
 
   for (const t of targets) {
@@ -137,7 +137,7 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     targetedUsage += usage
     if (flags.level === 'y') supportedUsage += usage
     if (flags.level === 'n') failing++
-    if (flags.level === 'u') hasUnknown = true
+    if (flags.level !== 'u') known++
     if (flags.level === 'a' || flags.prefix) hasPartial = true
   }
 
@@ -145,7 +145,8 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     entry.targets.sort((a, b) => db.agents[entry.agent]!.versions.indexOf(a.version) - db.agents[entry.agent]!.versions.indexOf(b.version))
   }
 
-  const verdict: Verdict = failing > 0 ? 'unsupported' : hasPartial ? 'partial' : hasUnknown ? 'unknown' : 'supported'
+  // Browsers without data (e.g. Opera Mini for MDN features) do not decide the verdict, unless no browser has data
+  const verdict: Verdict = failing > 0 ? 'unsupported' : hasPartial ? 'partial' : known === 0 && targets.length ? 'unknown' : 'supported'
   return {
     id,
     verdict,

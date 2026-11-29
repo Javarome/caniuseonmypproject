@@ -5,6 +5,7 @@ import { store, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
+import { sourceTags } from './source'
 import { LEVEL_LABEL, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
 
 const PAGE = 100
@@ -128,7 +129,7 @@ export class FeatureList extends Component {
     return `
       <li>
         <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? (store.origin(s.id) === 'audit' ? 'Detected by the code audit — click to dismiss' : 'In the inventory of this project — click to remove') : 'Add to the inventory of this project'}">${used ? '★' : '☆'}</button>
-        <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
+        <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${sourceTags(f)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
         <span class="right">
           <span class="cov" title="Share of targeted users with full support">${percent(s.supportedUsage, s.targetedUsage)}</span>
           ${verdictBadge(s.verdict)}

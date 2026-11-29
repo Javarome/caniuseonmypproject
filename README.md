@@ -7,12 +7,15 @@ caniuse.com tells you whether a feature is available *in general*.
 
 - Define one or more projects, each with its browser targets as a [Browserslist](https://browsersl.ist) query
   (pick a preset, type a query, or paste/load your `package.json` or `.browserslistrc`).
-- Search the ~550 caniuse features: each one gets a verdict for the current project
+- Search ~1,450 features — the ~550 of caniuse plus ~900 more from [web-features](https://github.com/web-platform-dx/web-features)
+  (MDN browser-compat-data, with their Baseline status): each one gets a verdict for the current project
   (supported / partial / not supported), the share of targeted users with full support,
   and the exact targeted versions that fail.
 - Keep an **inventory** of the features each project uses: star them manually, and/or
 - **Audit the code** of a public GitHub repository (or a local folder): CSS, JS/TS and HTML sources are scanned
-  for ~150 web platform features (heuristic patterns, with file/line evidence). The audit then compares
+  for web platform features: ~150 curated patterns for caniuse features, plus ~3,000 generated from the
+  MDN browser-compat-data keys of web-features (CSS properties/values/selectors/at-rules/functions, JS built-ins,
+  Web APIs, events, HTML elements and attributes), with file/line evidence. The audit then compares
   **objective vs reality**:
   - the project's declared targets vs the Browserslist config found in the code (`package.json` / `.browserslistrc`),
   - the share of targeted users who can run the code, browser by browser, and which features break which versions,
@@ -31,19 +34,26 @@ Vite + vanilla TypeScript + Web Components (no framework).
 
 ```bash
 npm install
-npm run dev      # packs caniuse data, then starts Vite
+npm run dev      # starts Vite
 npm test         # unit tests (vitest)
-npm run build    # packs data, typechecks, builds to dist/
+npm run build    # typechecks, builds to dist/
 ```
 
-`scripts/build-data.mjs` packs `caniuse-db`'s full data into `public/data/caniuse.json`
-(support stats run-length encoded per browser version, ~185 KB gzipped).
-Update the data with `npm update caniuse-db browserslist` and rebuild.
+Support data is **fetched live by the browser** on each visit (revalidated through the HTTP cache), never copied
+into the site, so it is always as fresh as its sources:
+
+- caniuse: `cdn.jsdelivr.net/npm/caniuse-db/fulldata-json/data-2.0.json` (~180 KB brotli),
+  also fed to Browserslist so that queries resolve against current browser versions;
+- web-features: `cdn.jsdelivr.net/npm/web-features/data.json` (~290 KB brotli);
+- MDN browser-compat-data browser files for Opera, Opera Android and Samsung Internet, to derive their
+  support from Chrome's through their Blink version.
+
+The `caniuse-db` and `web-features` npm packages are dev dependencies used by the tests only.
 
 ```
 src/
-  audit/       detection rules, scanner, GitHub/local sources, declared-vs-reality computation
-  data/        caniuse types, support engine, Browserslist targets, search
+  audit/       detection rules (curated + generated from MDN keys), mitigations, scanner, sources, declared-vs-reality
+  data/        live data loading, caniuse & web-features conversion, support engine, Browserslist targets, search
   state/       store: projects (localStorage), UI state, support cache
   components/  custom elements (shadow DOM): ciu-app, ciu-project-editor, ciu-feature-list, ciu-feature-detail, ciu-audit-view
   styles/      global tokens (light/dark) and styles shared by components
@@ -53,4 +63,5 @@ src/
 
 Netlify builds the site with `netlify.toml` (`npm run build`, publishes `dist/`).
 
-Support data © [caniuse.com](https://caniuse.com) by Alexis Deveria, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Support data © [caniuse.com](https://caniuse.com) by Alexis Deveria, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
+[web-features](https://github.com/web-platform-dx/web-features) and [MDN browser-compat-data](https://github.com/mdn/browser-compat-data), CC0.

@@ -28,14 +28,26 @@ export interface FeatureData {
   notesByNum: Record<string, string>
   parent?: string
   stats: Record<string, SupportRun[]>
+  /** Where the feature comes from */
+  source: 'caniuse' | 'web-features'
+  /** Baseline status (web-features only) */
+  baseline?: { status: 'high' | 'low' | false; lowDate?: string; highDate?: string }
+  /** MDN browser-compat-data keys of the feature (web-features only) */
+  compat?: string[]
 }
 
 export interface CaniuseDb {
   updated: number
-  source: string
+  /** Data sources and versions, e.g. "caniuse-db@1.0.30001829" */
+  sources: string[]
   statuses: Record<string, string>
   agents: Record<string, Agent>
   features: Record<string, FeatureData>
+  /**
+   * Number of web-features (including those covered by caniuse) owning each API/JS member or event name,
+   * used to tell distinctive names (e.g. "showPopover") from ambiguous ones (e.g. "includes")
+   */
+  memberOwners?: Record<string, number>
 }
 
 /** A browser version targeted by a project, e.g. { agent: 'safari', version: '17.4' } */

@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { testDb } from '../test-db'
 import { featureSupport, parseFlags, rawFlagsAt, supportedSince } from './support'
 import { extractQuery, formatVersions, groupTargets, resolveQuery } from './targets'
 import { searchFeatures } from './search'
 import type { CaniuseDb } from './types'
 
-const db: CaniuseDb = JSON.parse(readFileSync(new URL('../../public/data/caniuse.json', import.meta.url), 'utf8'))
+const db: CaniuseDb = testDb()
 
 describe('parseFlags', () => {
   it('reads level, prefix and notes', () => {
@@ -48,6 +48,35 @@ describe('featureSupport', () => {
   })
   it('computes since versions', () => {
     expect(supportedSince(db.agents.chrome!, db.features.flexbox!.stats.chrome)).toBe('29')
+  })
+})
+
+describe('web-features', () => {
+  it('adds MDN features missing from caniuse', () => {
+    const f = db.features['wf-structured-clone']!
+    expect(f.source).toBe('web-features')
+    expect(f.compat).toContain('api.structuredClone')
+    expect(db.features['wf-has']).toBeUndefined() // covered by caniuse's css-has
+  })
+  it('computes support from Baseline versions', () => {
+    expect(featureSupport(db, 'wf-structured-clone', [{ agent: 'chrome', version: '98' }]).verdict).toBe('supported')
+    expect(featureSupport(db, 'wf-structured-clone', [{ agent: 'chrome', version: '97' }]).verdict).toBe('unsupported')
+    expect(featureSupport(db, 'wf-structured-clone', [{ agent: 'ios_saf', version: '15.4' }]).verdict).toBe('supported')
+  })
+  it('ignores browsers without data in the verdict', () => {
+    const s = featureSupport(db, 'wf-structured-clone', [{ agent: 'chrome', version: '120' }, { agent: 'op_mini', version: 'all' }])
+    expect(s.verdict).toBe('supported')
+    expect(s.agents.find(a => a.agent === 'op_mini')!.level).toBe('u')
+  })
+  it('derives Chromium-based browsers from their engine version', async () => {
+    const { addWebFeatures } = await import('./webfeatures')
+    const base = testDb(false)
+    const fresh = { ...base, features: { ...base.features }, sources: [] as string[] }
+    addWebFeatures(fresh, { features: { x: { kind: 'feature', name: 'X', description: '', status: { baseline: 'low', support: { chrome: '100', chrome_android: '100' } } } } }, {
+      opera: [{ version: '85', chrome: 99 }, { version: '86', chrome: 100 }],
+    })
+    expect(featureSupport(fresh, 'wf-x', [{ agent: 'opera', version: '86' }]).verdict).toBe('supported')
+    expect(featureSupport(fresh, 'wf-x', [{ agent: 'opera', version: '85' }]).verdict).toBe('unsupported')
   })
 })
 

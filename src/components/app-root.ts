@@ -59,8 +59,11 @@ export class AppRoot extends Component {
         <main><nav aria-label="Views"></nav><div id="view"></div></main>
       </div>
       <footer>
-        Support data from <a href="https://caniuse.com" target="_blank" rel="noopener">caniuse.com</a> by Alexis Deveria
-        (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), ${esc(store.db.source)}, updated ${esc(updated)}.
+        Live data from <a href="https://caniuse.com" target="_blank" rel="noopener">caniuse.com</a> by Alexis Deveria
+        (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) and
+        <a href="https://github.com/web-platform-dx/web-features" target="_blank" rel="noopener">web-features</a> /
+        <a href="https://github.com/mdn/browser-compat-data" target="_blank" rel="noopener">MDN browser-compat-data</a> (CC0):
+        ${esc(store.db.sources.join(', '))}, caniuse updated ${esc(updated)}.
         Your projects stay in this browser.
       </footer>
     `

@@ -1,11 +1,12 @@
 import './styles/global.css'
+import { loadDb } from './data/load'
 import { store } from './state/store'
-import type { CaniuseDb } from './data/types'
 
 async function start() {
-  const response = await fetch(`${import.meta.env.BASE_URL}data/caniuse.json`)
-  if (!response.ok) throw new Error(`Could not load support data (HTTP ${response.status})`)
-  store.db = (await response.json()) as CaniuseDb
+  const status = document.querySelector('ciu-app')
+  store.db = await loadDb(text => {
+    if (status) status.textContent = text
+  })
   // Drop features that no longer exist in caniuse from stored projects
   for (const p of store.projects) p.features = p.features.filter(id => id in store.db.features)
   await import('./components/app-root')
@@ -14,5 +15,5 @@ async function start() {
 
 start().catch(err => {
   console.error(err)
-  document.body.textContent = `Sorry, the app failed to start: ${err instanceof Error ? err.message : err}`
+  document.body.textContent = `Sorry, the support data could not be loaded (${err instanceof Error ? err.message : err}). Check your connection and reload the page.`
 })

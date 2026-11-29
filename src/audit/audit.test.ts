@@ -1,12 +1,13 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { testDb } from '../test-db'
 import type { CaniuseDb } from '../data/types'
 import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
 import { detectTooling, isScannable, Scanner, stripComments } from './scan'
 import { parseGitHubUrl } from './sources'
+import { rulesFromDb } from './bcd-rules'
 
-const db: CaniuseDb = JSON.parse(readFileSync(new URL('../../public/data/caniuse.json', import.meta.url), 'utf8'))
+const db: CaniuseDb = testDb()
 
 const scan = (files: Record<string, string>, deps: string[] = []) => {
   const s = new Scanner()
@@ -17,6 +18,53 @@ const scan = (files: Record<string, string>, deps: string[] = []) => {
 describe('rules', () => {
   it('only reference existing caniuse features', () => {
     expect(RULES.map(r => r.feature).filter(id => !db.features[id])).toEqual([])
+  })
+})
+
+describe('polyfills', () => {
+  it('only reference existing features', async () => {
+    const { POLYFILL_PACKAGES } = await import('./mitigations')
+    expect(Object.values(POLYFILL_PACKAGES).flat().filter(id => !db.features[id])).toEqual([])
+  })
+})
+
+describe('rules generated from MDN data', () => {
+  const scanWith = (files: Record<string, string>) => {
+    const s = new Scanner(rulesFromDb(db))
+    for (const [path, content] of Object.entries(files)) s.scan(path, content)
+    return Object.fromEntries(s.results().map(f => [f.feature, f]))
+  }
+  it('detects CSS, JS and HTML features missing from caniuse', () => {
+    const found = scanWith({
+      'a.css': '.a { color: color-mix(in srgb, red, blue); field-sizing: content; }',
+      'b.ts': 'const c = structuredClone(x)\nconst s = arr.toSorted()\nel.showPopover()',
+      'c.html': '<main inert></main><dialog closedby="any"></dialog>',
+    })
+    for (const id of ['wf-color-mix', 'wf-field-sizing', 'wf-structured-clone', 'wf-array-by-copy', 'wf-popover', 'wf-inert', 'wf-dialog-closedby']) {
+      expect(found[id], id).toBeTruthy()
+    }
+  })
+  it('avoids false positives from generic names, CSS selectors and attribute values', () => {
+    const found = scanWith({
+      'a.ts': [
+        "store.addEventListener('change', f)",
+        'list.includes(x)',
+        'p.finally(done)',
+        'scanner.results(deps)',
+        'e.newValue',
+        'URL.createObjectURL(blob)',
+        'const css = `td.actions { gap: 0 } .summary { color: red } .layout { display: grid }`',
+      ].join('\n'),
+      'b.html': '<meta name="description" content="this is a test">',
+    })
+    expect(Object.keys(found).filter(id => id.startsWith('wf-'))).toEqual([])
+  })
+  it('does not mistake declarations for selectors', () => {
+    expect(Object.keys(scanWith({ 'a.css': '.a { float:right; }' })).filter(id => id.startsWith('wf-'))).toEqual([])
+  })
+  it('detects feature detection of generated API rules', () => {
+    const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })
+    expect(found['wf-structured-clone']!.mitigations?.[0]?.type).toBe('guard')
   })
 })
 

@@ -1,3 +1,4 @@
+import { rulesFromDb } from '../audit/bcd-rules'
 import { computeReality, compareTargets } from '../audit/reality'
 import { gitHubSource, localSource, parseGitHubUrl, runAudit, type AuditSource, type Progress } from '../audit/sources'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
@@ -363,10 +364,14 @@ export class AuditView extends Component {
     this.renderKeepingFocus()
     try {
       const source = await load()
-      const result = await runAudit(source, p => {
-        this.progress = p
-        this.updateProgress()
-      })
+      const result = await runAudit(
+        source,
+        p => {
+          this.progress = p
+          this.updateProgress()
+        },
+        rulesFromDb(store.db),
+      )
       this.includeSyntax = undefined
       store.setAudit({
         source: source.label,

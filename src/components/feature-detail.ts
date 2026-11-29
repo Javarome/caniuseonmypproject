@@ -3,6 +3,7 @@ import { esc, inlineMarkdown, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
+import { baselineLabel, fullTableLink } from './source'
 import { LEVEL_LABEL, verdictBadge } from './verdict'
 import type { Level } from '../data/support'
 
@@ -50,6 +51,7 @@ export class FeatureDetail extends Component {
       return
     }
     const s = store.support(id)
+    const full = fullTableLink(id, f)
     const used = store.inventory().includes(id)
     const origin = store.origin(id)
     const finding = store.project.audit?.findings.find(f => f.feature === id)
@@ -69,10 +71,11 @@ export class FeatureDetail extends Component {
         </div>
         <p class="desc">${inlineMarkdown(f.description)}</p>
         <div class="facts">
-          <span>${esc(store.db.statuses[f.status] ?? f.status)}</span>
+          <span>${esc(baselineLabel(f) ?? store.db.statuses[f.status] ?? f.status)}</span>
           <span>${f.categories.map(esc).join(', ')}</span>
           ${f.spec ? `<a href="${esc(f.spec)}" target="_blank" rel="noopener">Specification ↗</a>` : ''}
-          <a href="https://caniuse.com/${encodeURIComponent(id)}" target="_blank" rel="noopener">caniuse.com ↗</a>
+          <a href="${esc(full.url)}" target="_blank" rel="noopener">${esc(full.label)} ↗</a>
+          ${f.source === 'web-features' ? '<span>Data: MDN browser-compat-data via web-features</span>' : ''}
         </div>
       </header>
 
@@ -139,7 +142,15 @@ export class FeatureDetail extends Component {
               .join('')}</ul></section>`
           : ''
       }
-      <p class="small muted">Only the versions targeted by this project are shown: see <a href="https://caniuse.com/${encodeURIComponent(id)}" target="_blank" rel="noopener">caniuse.com</a> for the full support table.</p>
+      ${
+        f.compat?.length
+          ? `<section class="card"><details><summary class="small muted">${f.compat.length} MDN browser-compat-data key${f.compat.length > 1 ? 's' : ''}</summary>
+              <ul class="small">${f.compat.map(k => `<li><code>${esc(k)}</code></li>`).join('')}</ul></details></section>`
+          : ''
+      }
+      <p class="small muted">Only the versions targeted by this project are shown: see <a href="${esc(full.url)}" target="_blank" rel="noopener">${esc(full.label)}</a> for the full support table.${
+        s.agents.some(a => a.level === 'u') ? ' Browsers marked "Support unknown" have no data in this source.' : ''
+      }</p>
     `
   }
 

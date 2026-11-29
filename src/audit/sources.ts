@@ -1,4 +1,5 @@
 import { extractQuery } from '../data/targets'
+import type { DynamicRule } from './bcd-rules'
 import { detectTooling, isScannable, Scanner, type ScanResult } from './scan'
 
 /** A set of files to audit, from GitHub or a local folder */
@@ -102,7 +103,11 @@ function dependencyNames(packageJson: string | undefined): string[] {
   }
 }
 
-export async function runAudit(source: AuditSource, onProgress: (p: Progress) => void): Promise<ScanResult & { skipped: number }> {
+export async function runAudit(
+  source: AuditSource,
+  onProgress: (p: Progress) => void,
+  extraRules: DynamicRule[] = [],
+): Promise<ScanResult & { skipped: number }> {
   onProgress({ phase: 'Reading project configuration' })
   const pkgPath = rootConfig(source.files, 'package.json')
   const rcPath = rootConfig(source.files, '.browserslistrc')
@@ -131,7 +136,7 @@ export async function runAudit(source: AuditSource, onProgress: (p: Progress) =>
   const candidates = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
   const selected = candidates.slice(0, MAX_FILES)
   const skipped = candidates.length - selected.length
-  const scanner = new Scanner()
+  const scanner = new Scanner(extraRules)
   let done = 0
   let next = 0
   const worker = async () => {

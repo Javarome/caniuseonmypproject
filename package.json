@@ -3,20 +3,21 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Can I use… on my project? caniuse.com filtered by your project's browser targets.",
+  "description": "Can I use\u2026 on my project? caniuse.com filtered by your project's browser targets.",
   "scripts": {
-    "data": "node scripts/build-data.mjs",
-    "dev": "npm run data && vite",
-    "build": "npm run data && tsc --noEmit && vite build",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@mdn/browser-compat-data": "^8.1.11",
     "@types/node": "^26.6.11",
     "caniuse-db": "^1.0.30001829",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "web-features": "^3.48.0"
   },
   "dependencies": {
     "browserslist": "^4.29.6"

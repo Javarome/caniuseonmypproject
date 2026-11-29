@@ -1,3 +1,4 @@
+import type { DynamicRule } from './bcd-rules'
 import { API_IDENTIFIERS, GRACEFUL_CSS, guardPatterns, POLYFILL_PACKAGES, polyfillServiceFeatures } from './mitigations'
 import { LANG_BY_EXTENSION, PREPROCESSED_CSS, RULES, type Lang, type Rule, type RuleKind } from './rules'
 
@@ -97,10 +98,29 @@ interface Located {
   line: number
 }
 
-const GUARDS: [string, RegExp[]][] = Object.entries(API_IDENTIFIERS).map(([feature, idents]) => [
-  feature,
-  idents.flatMap(guardPatterns).map(r => new RegExp(r.source, 'g')),
-])
+/** Feature-detection patterns of a global name, with the word that must appear in the file for them to match */
+interface Guard {
+  feature: string
+  needle: string
+  patterns: RegExp[]
+}
+
+const guardsOf = (feature: string, idents: string[]): Guard[] =>
+  idents.map(ident => ({ feature, needle: ident.split('.').pop()!, patterns: guardPatterns(ident).map(r => new RegExp(r.source, 'g')) }))
+
+const STATIC_GUARDS: Guard[] = Object.entries(API_IDENTIFIERS).flatMap(([feature, idents]) => guardsOf(feature, idents))
+
+/** Words of a file, used to pre-filter generated rules ("color-mix" also yields "color" and "mix") */
+function wordsOf(code: string): Set<string> {
+  const words = new Set<string>()
+  for (const w of code.match(/[A-Za-z_$][\w$-]*/g) ?? []) {
+    words.add(w)
+    if (w.includes('-')) for (const part of w.split('-')) words.add(part)
+  }
+  return words
+}
+
+const toGlobal = (r: RegExp) => new RegExp(r.source, r.flags.replace('g', '') + 'g')
 
 const CSS_PATTERNS_BY_FEATURE = new Map<string, RegExp[]>()
 for (const r of RULES) {
@@ -116,6 +136,25 @@ function packageName(specifier: string): string | undefined {
 }
 
 export class Scanner {
+  /** Generated rules indexed by needle, and those without one */
+  private byNeedle = new Map<string, CompiledRule[]>()
+  private unfiltered: CompiledRule[] = []
+  private guardList: Guard[]
+  private cssPatterns: Map<string, RegExp[]>
+
+  /** `extraRules`: rules generated from MDN data (see bcd-rules.ts) */
+  constructor(extraRules: DynamicRule[] = []) {
+    this.guardList = [...STATIC_GUARDS]
+    this.cssPatterns = new Map(CSS_PATTERNS_BY_FEATURE)
+    for (const r of extraRules) {
+      const compiled: CompiledRule = { ...r, global: toGlobal(r.pattern) }
+      if (r.needle) this.byNeedle.set(r.needle, [...(this.byNeedle.get(r.needle) ?? []), compiled])
+      else this.unfiltered.push(compiled)
+      if (r.idents) this.guardList.push(...guardsOf(r.feature, r.idents))
+      if (r.kind === 'css') this.cssPatterns.set(r.feature, [...(this.cssPatterns.get(r.feature) ?? []), r.pattern])
+    }
+  }
+
   private findings = new Map<string, Finding>()
   /** Features with at least one occurrence that does not degrade gracefully */
   private notGraceful = new Set<string>()
@@ -159,11 +198,22 @@ export class Scanner {
       rule.global.lastIndex = 0
       for (const m of code.matchAll(rule.global)) record(rule, m.index!)
     }
-    this.collectMitigations(path, lang, code, starts)
+    const words = wordsOf(code)
+    const candidates = [...this.unfiltered]
+    for (const w of words) {
+      const rules = this.byNeedle.get(w)
+      if (rules) candidates.push(...rules)
+    }
+    for (const rule of candidates) {
+      if (!rule.lang.includes(lang)) continue
+      rule.global.lastIndex = 0
+      for (const m of code.matchAll(rule.global)) record(rule, m.index!)
+    }
+    this.collectMitigations(path, lang, code, starts, words)
   }
 
   /** Records feature detection, imports and polyfill scripts found in a file */
-  private collectMitigations(file: string, lang: Lang, code: string, starts: number[]) {
+  private collectMitigations(file: string, lang: Lang, code: string, starts: number[], words: Set<string>) {
     const at = (text: string, index: number): Located => ({ text: text.trim().slice(0, 120), file, line: lineAt(starts, index) })
     for (const m of code.matchAll(/@supports\s+([^{;]+)\{/g)) this.supportsConditions.push(at(m[1]!, m.index!))
     if (lang === 'css') return
@@ -171,8 +221,8 @@ export class Scanner {
     for (const m of code.matchAll(/CSS\.supports\(\s*(['"`])([^'"`]+)\1\s*(?:,\s*(['"`])([^'"`]*)\3)?\s*\)/g)) {
       this.supportsConditions.push(at(m[4] !== undefined ? `${m[2]}: ${m[4]}` : m[2]!, m.index!))
     }
-    for (const [feature, patterns] of GUARDS) {
-      if (this.guards.has(feature)) continue
+    for (const { feature, needle, patterns } of this.guardList) {
+      if (this.guards.has(feature) || !words.has(needle)) continue
       for (const p of patterns) {
         p.lastIndex = 0
         const m = p.exec(code)
@@ -207,7 +257,7 @@ export class Scanner {
       const mitigations: Mitigation[] = [...(polyfills.get(f.feature) ?? [])]
       const guard = this.guards.get(f.feature)
       if (guard) mitigations.push({ type: 'guard', detail: guard.text, file: guard.file, line: guard.line })
-      const cssPatterns = CSS_PATTERNS_BY_FEATURE.get(f.feature) ?? []
+      const cssPatterns = this.cssPatterns.get(f.feature) ?? []
       const supports = this.supportsConditions.find(c => cssPatterns.some(p => p.test(c.text)))
       if (supports) mitigations.push({ type: 'guard', detail: `@supports ${supports.text}`, file: supports.file, line: supports.line })
       if (GRACEFUL_CSS.has(f.feature) && !this.notGraceful.has(f.feature)) {

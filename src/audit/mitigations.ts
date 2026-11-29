@@ -33,6 +33,9 @@ export const POLYFILL_PACKAGES: Record<string, string[]> = {
   '@js-temporal/polyfill': ['temporal'],
   'temporal-polyfill': ['temporal'],
   'broadcast-channel': ['broadcastchannel'],
+  '@oddbird/popover-polyfill': ['wf-popover'],
+  'wicg-inert': ['wf-inert'],
+  '@ungap/structured-clone': ['wf-structured-clone'],
   // CSS (PostCSS plugins transform or polyfill at build time)
   'css-has-pseudo': ['css-has'],
   'postcss-logical': ['css-logical-props'],
@@ -73,7 +76,7 @@ export const POLYFILL_PACKAGES: Record<string, string[]> = {
 }
 
 /** JavaScript built-ins polyfilled by core-js (and tools bundling it) */
-const CORE_JS = ['promises', 'promise-finally', 'array-flat', 'object-entries', 'object-values', 'pad-start-end', 'url', 'urlsearchparams']
+const CORE_JS = ['promises', 'promise-finally', 'array-flat', 'object-entries', 'object-values', 'pad-start-end', 'url', 'urlsearchparams', 'wf-structured-clone', 'wf-array-by-copy', 'wf-array-findlast', 'wf-array-group', 'wf-promise-withresolvers', 'wf-set-methods', 'wf-iterator-methods', 'wf-array-fromasync']
 for (const name of ['core-js', 'core-js-pure', 'core-js-bundle', '@babel/polyfill', '@vitejs/plugin-legacy', 'babel-plugin-polyfill-corejs3']) {
   POLYFILL_PACKAGES[name] = CORE_JS
 }
