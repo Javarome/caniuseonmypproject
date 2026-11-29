@@ -159,3 +159,28 @@ describe('target picker', async () => {
     expect(PLATFORMS.flatMap(p => p.agents).filter(a => !db.agents[a])).toEqual([])
   })
 })
+
+describe('OS selection', async () => {
+  const { toggleOs, isOsPicked, OPERATING_SYSTEMS } = await import('./picker')
+  it('picks the browsers of an OS', () => {
+    const picks = toggleOs(db, new Map(), 'macos', true)
+    expect([...picks.keys()].sort()).toEqual(['chrome', 'edge', 'firefox', 'opera', 'safari'])
+    expect(isOsPicked(db, picks, 'macos')).toBe(true)
+    expect(isOsPicked(db, picks, 'windows')).toBe(false) // IE is missing
+  })
+  it('keeps browsers still needed by another picked OS', () => {
+    let picks = toggleOs(db, new Map(), 'macos', true)
+    picks = toggleOs(db, picks, 'windows', true)
+    picks = toggleOs(db, picks, 'windows', false)
+    expect([...picks.keys()].sort()).toEqual(['chrome', 'edge', 'firefox', 'opera', 'safari'])
+    // Linux browsers are a subset of macOS ones: Linux shows as picked too, and keeps them
+    expect(isOsPicked(db, picks, 'linux')).toBe(true)
+    picks = toggleOs(db, picks, 'macos', false)
+    expect([...picks.keys()].sort()).toEqual(['chrome', 'edge', 'firefox', 'opera'])
+    picks = toggleOs(db, picks, 'linux', false)
+    expect([...picks.keys()]).toEqual([])
+  })
+  it('only references known browsers', () => {
+    expect(OPERATING_SYSTEMS.flatMap(o => o.agents).filter(a => !db.agents[a])).toEqual([])
+  })
+})

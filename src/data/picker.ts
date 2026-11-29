@@ -67,3 +67,40 @@ export function queryFromPicks(db: CaniuseDb, picks: Map<string, string>): strin
     })
     .join(', ')
 }
+
+/**
+ * Browsers available on each operating system. Browserslist and caniuse do not split desktop usage by OS:
+ * Chrome on Windows and on macOS are the same targets, so picking an OS picks its browsers.
+ * On iOS/iPadOS every browser uses Safari's engine, hence "ios_saf" only.
+ */
+export const OPERATING_SYSTEMS: { id: string; label: string; agents: string[] }[] = [
+  { id: 'windows', label: 'Windows', agents: ['chrome', 'edge', 'firefox', 'opera', 'ie'] },
+  { id: 'macos', label: 'macOS', agents: ['safari', 'chrome', 'edge', 'firefox', 'opera'] },
+  { id: 'linux', label: 'Linux', agents: ['chrome', 'edge', 'firefox', 'opera'] },
+  { id: 'ios', label: 'iOS / iPadOS', agents: ['ios_saf'] },
+  { id: 'android', label: 'Android', agents: ['and_chr', 'samsung', 'and_ff', 'android', 'op_mob', 'and_uc', 'and_qq'] },
+  { id: 'kaios', label: 'KaiOS', agents: ['kaios'] },
+]
+
+/** Whether all the browsers of an OS are picked */
+export function isOsPicked(db: CaniuseDb, picks: Map<string, string>, osId: string): boolean {
+  const os = OPERATING_SYSTEMS.find(o => o.id === osId)!
+  return os.agents.filter(a => db.agents[a]).every(a => picks.has(a))
+}
+
+/**
+ * Picks or unpicks the browsers of an OS. Unpicking keeps the browsers still needed by another picked OS
+ * (unpicking Windows while macOS is picked only removes IE).
+ */
+export function toggleOs(db: CaniuseDb, picks: Map<string, string>, osId: string, on: boolean): Map<string, string> {
+  const result = new Map(picks)
+  const os = OPERATING_SYSTEMS.find(o => o.id === osId)!
+  const agents = os.agents.filter(a => db.agents[a])
+  if (on) {
+    for (const a of agents) if (!result.has(a)) result.set(a, defaultPick(db, a) ?? 'all')
+    return result
+  }
+  const keptBy = OPERATING_SYSTEMS.filter(o => o.id !== osId && isOsPicked(db, picks, o.id)).flatMap(o => o.agents)
+  for (const a of agents) if (!keptBy.includes(a)) result.delete(a)
+  return result
+}

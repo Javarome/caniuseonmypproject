@@ -6,6 +6,7 @@ import './audit-view'
 import './feature-detail'
 import './feature-list'
 import './project-editor'
+import './target-picker'
 
 /** Application shell: header, project panel and the feature list or detail, routed by URL hash */
 export class AppRoot extends Component {
@@ -16,7 +17,7 @@ export class AppRoot extends Component {
     h1 a { color: var(--text); }
     h1 em { font-style: normal; color: var(--accent); }
     .layout { display: grid; grid-template-columns: 340px 1fr; gap: 1.25rem; align-items: start; flex: 1; }
-    aside { scroll-margin-top: 1rem; }
+    aside { scroll-margin-top: 1rem; display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
     main { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
     nav { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); }
     nav a { display: inline-flex; align-items: center; gap: 0.4em; padding: 0.45rem 0.85rem; color: var(--muted); font-weight: 600; font-size: 0.92rem; border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -55,7 +56,7 @@ export class AppRoot extends Component {
         <span class="small muted">caniuse.com, filtered by your project's browser targets</span>
       </header>
       <div class="layout">
-        <aside><ciu-project-editor></ciu-project-editor></aside>
+        <aside><ciu-project-editor></ciu-project-editor><ciu-target-picker></ciu-target-picker><ciu-projects-io></ciu-projects-io></aside>
         <main><nav aria-label="Views"></nav><div id="view"></div></main>
       </div>
       <footer>
