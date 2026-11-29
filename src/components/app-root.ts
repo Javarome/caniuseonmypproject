@@ -1,6 +1,8 @@
 import { store } from '../state/store'
 import { esc } from '../util/html'
 import { Component } from './base'
+import { icon } from './icons'
+import './audit-view'
 import './feature-detail'
 import './feature-list'
 import './project-editor'
@@ -15,7 +17,12 @@ export class AppRoot extends Component {
     h1 em { font-style: normal; color: var(--accent); }
     .layout { display: grid; grid-template-columns: 340px 1fr; gap: 1.25rem; align-items: start; flex: 1; }
     aside { scroll-margin-top: 1rem; }
-    main { min-width: 0; }
+    main { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+    nav { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); }
+    nav a { display: inline-flex; align-items: center; gap: 0.4em; padding: 0.45rem 0.85rem; color: var(--muted); font-weight: 600; font-size: 0.92rem; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+    nav a:hover { color: var(--text); text-decoration: none; }
+    nav a[aria-current=page] { color: var(--accent); border-bottom-color: var(--accent); }
+    nav .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
     footer { font-size: 0.8rem; color: var(--muted); text-align: center; padding: 1rem 0 0.5rem; }
     @media (max-width: 860px) {
       .layout { grid-template-columns: 1fr; }
@@ -23,7 +30,21 @@ export class AppRoot extends Component {
     }
   `
 
-  protected listensTo: ('projects' | 'ui')[] = []
+  // Only the tabs depend on projects (inventory count)
+  protected listensTo: ('projects' | 'ui')[] = ['projects']
+
+  protected update() {
+    this.renderNav()
+  }
+
+  private renderNav() {
+    const nav = this.root.querySelector('nav')
+    if (!nav) return
+    const tab = this.route === 'audit' ? 'audit' : 'features'
+    nav.innerHTML = `
+      <a href="#/" ${tab === 'features' ? 'aria-current="page"' : ''}>${icon('search')} Features</a>
+      <a href="#/audit" ${tab === 'audit' ? 'aria-current="page"' : ''}>${icon('list')} Inventory &amp; audit <span class="count">${store.inventory().length}</span></a>`
+  }
   private route?: string
 
   protected render() {
@@ -35,7 +56,7 @@ export class AppRoot extends Component {
       </header>
       <div class="layout">
         <aside><ciu-project-editor></ciu-project-editor></aside>
-        <main></main>
+        <main><nav aria-label="Views"></nav><div id="view"></div></main>
       </div>
       <footer>
         Support data from <a href="https://caniuse.com" target="_blank" rel="noopener">caniuse.com</a> by Alexis Deveria
@@ -58,12 +79,18 @@ export class AppRoot extends Component {
     }
     const m = location.hash.match(/^#\/feature\/([^/?]+)/)
     const feature = m ? decodeURIComponent(m[1]!) : undefined
-    const route = feature ?? ''
+    const isAudit = location.hash.startsWith('#/audit')
+    const route = feature ?? (isAudit ? 'audit' : '')
     if (route === this.route) return
     this.route = route
     store.setUi({ feature })
-    const main = this.$('main')
-    if (feature) {
+    this.renderNav()
+    const main = this.$('#view')
+    if (isAudit) {
+      main.replaceChildren(document.createElement('ciu-audit-view'))
+      window.scrollTo({ top: 0 })
+      document.title = 'Inventory & audit — Can I use… on my project?'
+    } else if (feature) {
       const detail = document.createElement('ciu-feature-detail')
       detail.setAttribute('feature', feature)
       main.replaceChildren(detail)

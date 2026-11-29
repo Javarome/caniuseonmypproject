@@ -1,3 +1,5 @@
+import type { Finding, Tooling } from '../audit/scan'
+
 /** Compact caniuse data as produced by scripts/build-data.mjs */
 export interface Agent {
   name: string
@@ -47,6 +49,29 @@ export interface Project {
   name: string
   /** Browserslist query defining what the project must support */
   query: string
-  /** caniuse feature ids the project uses (or plans to use) */
+  /** caniuse feature ids added manually to the project's inventory */
   features: string[]
+  /** Feature ids detected by the audit but dismissed (false positives) */
+  ignored?: string[]
+  /** Last audit of the project's code */
+  audit?: AuditRecord
+}
+
+export interface AuditRecord {
+  /** Repository URL or local folder name */
+  source: string
+  /** Base URL to link files (GitHub blob URL), if any */
+  blobUrl?: string
+  /** Timestamp (ms) */
+  date: number
+  filesScanned: number
+  /** Files not scanned because of the file count limit */
+  skipped: number
+  /** The GitHub file tree was truncated (very large repository) */
+  truncated?: boolean
+  /** Browserslist query found in the audited code */
+  declaredQuery?: string
+  declaredQueryFile?: string
+  tooling: Tooling
+  findings: Finding[]
 }

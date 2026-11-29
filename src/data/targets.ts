@@ -67,7 +67,9 @@ export function formatVersions(allVersions: string[], versions: string[]): strin
   let prev: string | undefined
   const flush = () => {
     if (start === undefined) return
-    parts.push(start === prev ? start : `${start}–${prev}`)
+    // caniuse version names may contain hyphens ("18.5-18.7"): space the range dash then
+    if (start === prev) parts.push(start)
+    else parts.push(/-/.test(start + prev!) ? `${start} – ${prev}` : `${start}–${prev}`)
   }
   for (const v of versions) {
     const i = allVersions.indexOf(v)

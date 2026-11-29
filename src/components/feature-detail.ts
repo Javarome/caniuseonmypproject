@@ -29,6 +29,8 @@ export class FeatureDetail extends Component {
     ol, ul { margin: 0; padding-left: 1.3rem; }
     li { margin: 0.25rem 0; }
     .back { align-self: flex-start; }
+    .evidence { list-style: none; padding: 0; font-size: 0.85rem; }
+    .evidence li { margin: 0.5rem 0; overflow-wrap: anywhere; }
     .legend { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.75rem; font-size: 0.75rem; }
     @media (max-width: 640px) { .since-col { display: none; } }
   `
@@ -47,14 +49,16 @@ export class FeatureDetail extends Component {
       return
     }
     const s = store.support(id)
-    const used = store.project.features.includes(id)
+    const used = store.inventory().includes(id)
+    const origin = store.origin(id)
+    const finding = store.project.audit?.findings.find(f => f.feature === id)
     const notes = Object.entries(f.notesByNum)
     this.root.innerHTML = `
       <a class="button back" href="#/">${icon('arrowLeft')} All features</a>
       <header class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
-          <button id="star" aria-pressed="${used}">${used ? '★ Used by' : '☆ Mark as used by'} ${esc(store.project.name)}</button>
+          <button id="star" aria-pressed="${used}">${used ? (origin === 'audit' ? '★ Detected in' : '★ Used by') : '☆ Add to inventory of'} ${esc(store.project.name)}</button>
         </div>
         <div class="top">
           <span>${verdictBadge(s.verdict)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
@@ -104,6 +108,20 @@ export class FeatureDetail extends Component {
         }
       </section>
 
+      ${
+        finding && origin
+          ? `<section class="card"><h3>Found in ${esc(store.project.name)}'s code</h3>
+              <p class="small muted">${finding.count} occurrence${finding.count > 1 ? 's' : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
+              <ul class="evidence">${finding.occurrences
+                .map(o => {
+                  const loc = `${o.file}:${o.line}`
+                  const href = store.project.audit?.blobUrl ? `${store.project.audit.blobUrl}${o.file}#L${o.line}` : ''
+                  return `<li>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`}<br><code>${esc(o.snippet)}</code></li>`
+                })
+                .join('')}</ul>
+            </section>`
+          : ''
+      }
       ${
         notes.length || f.notes
           ? `<section class="card"><h3>Notes</h3>

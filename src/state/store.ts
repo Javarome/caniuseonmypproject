@@ -1,6 +1,6 @@
 import { featureSupport, type FeatureSupport, type Verdict } from '../data/support'
 import { resolveQuery, type Resolution } from '../data/targets'
-import type { CaniuseDb, Project } from '../data/types'
+import type { AuditRecord, CaniuseDb, Project } from '../data/types'
 
 const STORAGE_KEY = 'caniuseonmyproject:v1'
 const LEGACY_KEY = 'projects'
@@ -41,6 +41,16 @@ function isProject(p: unknown): p is Project {
   const o = p as Project
   return !!o && typeof o.name === 'string' && typeof o.query === 'string' && Array.isArray(o.features)
 }
+
+/** Copy of a project (from a file or link) with a new id */
+function cloneProject(p: Project): Project {
+  const copy = newProject(p.name, p.query, p.features)
+  if (Array.isArray(p.ignored)) copy.ignored = p.ignored
+  if (p.audit && Array.isArray(p.audit.findings)) copy.audit = p.audit
+  return copy
+}
+
+export type Origin = 'manual' | 'audit' | 'both'
 
 export class Store extends EventTarget {
   db!: CaniuseDb
@@ -126,18 +136,49 @@ export class Store extends EventTarget {
     this.select(this.projects[0]!.id)
   }
 
+  /** Feature ids detected by the project's last audit (including dismissed ones) */
+  audited(project = this.project): string[] {
+    return project.audit?.findings.map(f => f.feature) ?? []
+  }
+
+  /** Features used by the project: added manually or detected by the audit, minus dismissed ones */
+  inventory(project = this.project): string[] {
+    const ignored = new Set(project.ignored ?? [])
+    const ids = new Set([...project.features, ...this.audited(project).filter(id => !ignored.has(id))])
+    return [...ids].filter(id => !this.db || id in this.db.features)
+  }
+
+  origin(featureId: string, project = this.project): Origin | undefined {
+    const manual = project.features.includes(featureId)
+    const audit = this.audited(project).includes(featureId) && !(project.ignored ?? []).includes(featureId)
+    return manual && audit ? 'both' : manual ? 'manual' : audit ? 'audit' : undefined
+  }
+
+  /** Adds a feature to the inventory, or removes it (dismissing it if the audit detected it) */
   toggleFeature(featureId: string) {
-    const features = this.project.features.includes(featureId)
-      ? this.project.features.filter(f => f !== featureId)
-      : [...this.project.features, featureId]
-    this.update({ features })
+    const p = this.project
+    const detected = this.audited(p).includes(featureId)
+    if (this.inventory().includes(featureId)) {
+      this.update({
+        features: p.features.filter(f => f !== featureId),
+        ignored: detected ? [...new Set([...(p.ignored ?? []), featureId])] : p.ignored,
+      })
+    } else if (detected) {
+      this.update({ ignored: (p.ignored ?? []).filter(f => f !== featureId) })
+    } else {
+      this.update({ features: [...p.features, featureId] })
+    }
+  }
+
+  setAudit(audit: AuditRecord | undefined) {
+    this.update({ audit })
   }
 
   /** Replaces or merges projects from an exported JSON file */
   importProjects(json: string) {
     const data = JSON.parse(json)
     const list: unknown[] = Array.isArray(data) ? data : Array.isArray(data.projects) ? data.projects : [data]
-    const imported = list.filter(isProject).map(p => ({ ...newProject(p.name, p.query, p.features) }))
+    const imported = list.filter(isProject).map(cloneProject)
     if (!imported.length) throw new Error('No project found in this file')
     this.projects.push(...imported)
     this.select(imported[0]!.id)
@@ -149,7 +190,8 @@ export class Store extends EventTarget {
   }
 
   shareUrl(project = this.project): string {
-    const payload = JSON.stringify({ name: project.name, query: project.query, features: project.features })
+    // The audit is too large for a URL: share the resulting inventory instead
+    const payload = JSON.stringify({ name: project.name, query: project.query, features: this.inventory(project) })
     const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(payload)))
     return `${location.origin}${location.pathname}#share=${encodeURIComponent(encoded)}`
   }

@@ -1,0 +1,393 @@
+import { computeReality, compareTargets } from '../audit/reality'
+import { gitHubSource, localSource, parseGitHubUrl, runAudit, type AuditSource, type Progress } from '../audit/sources'
+import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
+import type { Target } from '../data/types'
+import { store } from '../state/store'
+import { esc, percent } from '../util/html'
+import { Component } from './base'
+import { icon } from './icons'
+import { verdictBadge } from './verdict'
+
+type Severity = 'error' | 'warn' | 'info' | 'ok'
+
+interface Warning {
+  severity: Severity
+  html: string
+}
+
+const SEVERITY_ICON: Record<Severity, string> = { error: '✗', warn: '!', info: 'i', ok: '✓' }
+
+/** Inventory of the features used by the project, code audit, and declared targets vs reality */
+export class AuditView extends Component {
+  static styles = `
+    :host { display: flex; flex-direction: column; gap: 1rem; }
+    .card { padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; }
+    h2 { font-size: 1.25rem; }
+    h3 { font-size: 1.05rem; }
+    p { margin: 0; }
+    form { display: flex; gap: 0.5rem; }
+    form input { flex: 1; }
+    .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .progress { font-size: 0.85rem; color: var(--muted); }
+    progress { width: 100%; accent-color: var(--accent); }
+    .head { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; align-items: baseline; }
+    ul.warnings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .warnings li { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.6rem; padding: 0.6rem 0.75rem; border-radius: 6px; font-size: 0.9rem; }
+    .warnings .sev { width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 0.8rem; }
+    .w-error { background: var(--n-soft); } .w-error .sev { background: var(--n); color: var(--surface); }
+    .w-warn { background: var(--a-soft); } .w-warn .sev { background: var(--a); color: var(--surface); }
+    .w-info { background: var(--surface-2); } .w-info .sev { background: var(--muted); color: var(--surface); }
+    .w-ok { background: var(--y-soft); } .w-ok .sev { background: var(--y); color: var(--surface); }
+    .warnings button { margin-top: 0.4rem; font-size: 0.8rem; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
+    .stat { background: var(--surface-2); border-radius: 6px; padding: 0.75rem 0.9rem; }
+    .stat strong { display: block; font-size: 1.7rem; line-height: 1.2; }
+    .stat span { font-size: 0.82rem; color: var(--muted); }
+    .stat.bad strong { color: var(--n); } .stat.good strong { color: var(--y); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.5rem 0.4rem; border-top: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); border-top: 0; }
+    td.versions { font-family: var(--mono); font-size: 0.78rem; overflow-wrap: anywhere; }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+    .chip { font-size: 0.75rem; padding: 0.05em 0.45em; border-radius: 4px; white-space: nowrap; }
+    .tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; border-radius: 4px; padding: 0.1em 0.4em; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+    .tag.audit { background: var(--accent-soft); color: var(--accent); }
+    td.actions { text-align: right; white-space: nowrap; }
+    td.actions button { font-size: 0.8rem; padding: 0.2em 0.55em; }
+    .occ { font-size: 0.78rem; overflow-wrap: anywhere; }
+    .toggle { display: inline-flex; gap: 0.4em; align-items: center; font-size: 0.85rem; cursor: pointer; }
+    details summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; }
+    @media (max-width: 640px) { .hide-sm { display: none; } }
+  `
+
+  protected listensTo: ('projects' | 'ui')[] = ['projects']
+
+  private running = false
+  private progress?: Progress
+  private error = ''
+  /** Count JS syntax features in the reality check (undefined: automatic) */
+  private includeSyntax?: boolean
+
+  protected render() {
+    const project = store.project
+    const audit = project.audit
+    const ghSource = audit && parseGitHubUrl(audit.source) ? audit.source : ''
+    this.root.innerHTML = `
+      <section class="card">
+        <h2>Audit the code of ${esc(project.name)}</h2>
+        <p class="small muted">
+          Scans the CSS, JavaScript/TypeScript and HTML sources for web platform features, adds them to the inventory,
+          then checks them against the project's targets. Everything runs in your browser.
+        </p>
+        <form id="gh">
+          <input type="text" id="repo" placeholder="https://github.com/owner/repo (public)" value="${esc(ghSource)}" autocomplete="off" aria-label="GitHub repository URL" ${this.running ? 'disabled' : ''}>
+          <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit</button>
+        </form>
+        <div class="row small muted">
+          or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Scan a local folder</button>
+          <input type="file" id="folder" webkitdirectory multiple hidden>
+          ${audit ? `<button id="clear-audit" class="danger" ${this.running ? 'disabled' : ''}>${icon('trash')} Remove audit</button>` : ''}
+        </div>
+        <div class="progress" aria-live="polite">${this.renderProgress()}</div>
+        ${this.error ? `<p class="error" role="alert">${esc(this.error)}</p>` : ''}
+      </section>
+      ${this.renderReport()}
+      ${this.renderInventory()}
+    `
+  }
+
+  private renderProgress(): string {
+    if (!this.running || !this.progress) return ''
+    const { phase, done, total } = this.progress
+    return total
+      ? `${esc(phase)} ${done}/${total}<progress value="${done}" max="${total}"></progress>`
+      : `${esc(phase)}…<progress></progress>`
+  }
+
+  private updateProgress() {
+    const el = this.root.querySelector('.progress')
+    if (el) el.innerHTML = this.renderProgress()
+  }
+
+  /** Features taken into account to check the code against the targets */
+  private checkedFeatures(): { ids: string[]; syntaxSkipped: string[] } {
+    const audit = store.project.audit
+    const inventory = store.inventory()
+    const transpiled = !!audit?.tooling.transpilers.length
+    const include = this.includeSyntax ?? !transpiled
+    if (include || !audit) return { ids: inventory, syntaxSkipped: [] }
+    const syntax = new Set(audit.findings.filter(f => f.kind === 'syntax').map(f => f.feature))
+    // A feature also added manually is always checked
+    const skipped = inventory.filter(id => syntax.has(id) && store.origin(id) === 'audit')
+    return { ids: inventory.filter(id => !skipped.includes(id)), syntaxSkipped: skipped }
+  }
+
+  private renderReport(): string {
+    const project = store.project
+    const audit = project.audit
+    const { targets, error } = store.targets
+    const inventory = store.inventory()
+    if (!audit && !inventory.length) return ''
+    if (error || !targets.length) {
+      return `<section class="card"><p class="error">Define valid browser targets for the project to compare them with its code.</p></section>`
+    }
+    const { ids, syntaxSkipped } = this.checkedFeatures()
+    const prefixerUsed = !!audit?.tooling.prefixers.length
+    const reality = computeReality(store.db, ids, targets, prefixerUsed)
+    const warnings = this.warnings(targets, ids, syntaxSkipped, reality)
+    const workingShare = reality.declaredUsage ? reality.declaredWorkingUsage / reality.declaredUsage : 1
+    const rows = reality.agents.filter(a => a.versions.some(v => v.targeted))
+    const title = (id: string) => store.db.features[id]?.title ?? id
+
+    return `
+      <section class="card">
+        <div class="head">
+          <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : 'Inventory check'}</h3>
+          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files · ${audit.findings.length} features detected</span>` : ''}
+        </div>
+        <ul class="warnings">${warnings.map(w => `<li class="w-${w.severity}"><span class="sev" aria-hidden="true">${SEVERITY_ICON[w.severity]}</span><div>${w.html}</div></li>`).join('')}</ul>
+      </section>
+
+      <section class="card">
+        <h3>Objective vs reality</h3>
+        <div class="stats">
+          <div class="stat"><strong>${percent(reality.declaredUsage, 100)}</strong><span>of users are in the declared targets (objective)</span></div>
+          <div class="stat ${workingShare < 0.9995 ? 'bad' : 'good'}"><strong>${percent(reality.declaredWorkingUsage, 100)}</strong><span>of users are in targets where the code works: ${percent(reality.declaredWorkingUsage, reality.declaredUsage)} of the objective (${percent(reality.declaredFullUsage, reality.declaredUsage)} with full support of every feature)</span></div>
+          <div class="stat"><strong>${percent(reality.worksUsage, 100)}</strong><span>of all users can run the code, targeted or not (${percent(reality.worksFullUsage, 100)} with full support)</span></div>
+        </div>
+        ${
+          audit?.findings.some(f => f.kind === 'syntax')
+            ? `<label class="toggle" style="all:unset;display:inline-flex;gap:.4em;align-items:center;font-size:.85rem;cursor:pointer">
+                <input type="checkbox" id="include-syntax" ${syntaxSkipped.length ? '' : 'checked'}>
+                Count JavaScript syntax features${audit.tooling.transpilers.length ? ` (likely transpiled by ${esc(audit.tooling.transpilers.join(', '))})` : ''}
+              </label>`
+            : ''
+        }
+        <table>
+          <thead><tr><th>Browser</th><th class="hide-sm">Targeted versions</th><th>Code works from</th><th>Gaps in targeted versions</th></tr></thead>
+          <tbody>${rows
+            .map(a => {
+              const agent = store.db.agents[a.agent]!
+              const targetedVersions = a.versions.filter(v => v.targeted).map(v => v.version)
+              const missing = [...new Set(a.broken.flatMap(v => v.missing))]
+              const partialFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.partial))].filter(id => !missing.includes(id))
+              const featureChips = [
+                ...missing.map(id => `<a class="chip l-n" href="#/feature/${esc(id)}" title="Not supported">${esc(title(id))}</a>`),
+                ...partialFeatures.map(id => `<a class="chip l-a" href="#/feature/${esc(id)}" title="Partial support">${esc(title(id))}</a>`),
+              ]
+              const gap = a.broken.length
+                ? `<span class="chip l-n">${esc(formatVersions(agent.versions, a.broken.map(v => v.version)))}</span>`
+                : ''
+              const partial = a.degraded.length
+                ? `<span class="chip l-a" title="Partial support">${esc(formatVersions(agent.versions, a.degraded.map(v => v.version)))}</span>`
+                : ''
+              return `<tr>
+                <td><strong>${esc(agent.name)}</strong></td>
+                <td class="versions hide-sm">${esc(formatVersions(agent.versions, targetedVersions))}</td>
+                <td>${a.worksFrom ? `${esc(agent.abbr)} ${esc(a.worksFrom)}` : '<span class="muted">—</span>'}</td>
+                <td>${
+                  gap || partial
+                    ? `<div class="chips">${gap}${partial}</div><div class="chips" style="margin-top:.3rem">${featureChips.slice(0, 6).join('')}${featureChips.length > 6 ? `<span class="chip muted">+${featureChips.length - 6}</span>` : ''}</div>`
+                    : '<span class="chip l-y">✓ all</span>'
+                }</td>
+              </tr>`
+            })
+            .join('')}</tbody>
+        </table>
+      </section>
+    `
+  }
+
+  private warnings(targets: Target[], ids: string[], syntaxSkipped: string[], reality: ReturnType<typeof computeReality>): Warning[] {
+    const project = store.project
+    const audit = project.audit
+    const db = store.db
+    const list: Warning[] = []
+    const title = (id: string) => `<a href="#/feature/${esc(id)}">${esc(db.features[id]?.title ?? id)}</a>`
+    const usageOf = (ts: Target[]) =>
+      ts.reduce((sum, t) => {
+        const agent = db.agents[t.agent]
+        const i = agent?.versions.indexOf(t.version) ?? -1
+        return sum + (i >= 0 ? agent!.usage[i] ?? 0 : 0)
+      }, 0)
+    const describe = (ts: Target[]) =>
+      groupTargets(db, ts)
+        .map(g => `${esc(db.agents[g.agent]!.abbr)} ${esc(formatVersions(db.agents[g.agent]!.versions, g.versions))}`)
+        .join(', ')
+
+    // Declared targets in the code vs in the project
+    if (audit?.declaredQuery) {
+      const codeTargets = resolveQuery(audit.declaredQuery)
+      const diff = compareTargets(targets, codeTargets.targets)
+      if (codeTargets.error) {
+        list.push({ severity: 'warn', html: `The Browserslist query found in <code>${esc(audit.declaredQueryFile)}</code> is invalid: ${esc(codeTargets.error)}` })
+      } else if (diff.onlyA.length || diff.onlyB.length) {
+        list.push({
+          severity: 'warn',
+          html: `The code declares other targets in <code>${esc(audit.declaredQueryFile)}</code>: <code>${esc(audit.declaredQuery)}</code>.
+            ${diff.onlyA.length ? `<br>Targeted by the project only (${percent(usageOf(diff.onlyA), 100)} of users): ${describe(diff.onlyA)}.` : ''}
+            ${diff.onlyB.length ? `<br>Targeted by the code only (${percent(usageOf(diff.onlyB), 100)} of users): ${describe(diff.onlyB)}.` : ''}
+            <br><button id="use-code-query">${icon('download')} Use the code's targets for this project</button>`,
+        })
+      } else {
+        list.push({ severity: 'ok', html: `The project's targets match the Browserslist configuration of the code (<code>${esc(audit.declaredQueryFile)}</code>).` })
+      }
+    } else if (audit) {
+      list.push({ severity: 'info', html: 'No Browserslist configuration found in the code: its build tools (if any) use their default targets, which may differ from the project\'s.' })
+    }
+
+    // Features breaking targeted versions
+    const broken = reality.agents.flatMap(a => a.broken.map(v => ({ ...v, agent: a.agent })))
+    if (broken.length) {
+      const blockers = [...new Set(broken.flatMap(v => v.missing))]
+      list.push({
+        severity: 'error',
+        html: `<strong>${broken.length} targeted browser version${broken.length > 1 ? 's' : ''}</strong> (${percent(broken.reduce((s, v) => s + v.usage, 0), 100)} of users) do not support
+          ${blockers.length} feature${blockers.length > 1 ? 's' : ''}: ${blockers.map(title).join(', ')}.
+          Remove these versions from the targets, or make sure the code has fallbacks (progressive enhancement) or polyfills${audit?.tooling.polyfills.length ? ` (the code uses ${esc(audit.tooling.polyfills.join(', '))}: check they cover these)` : ''}.`,
+      })
+    }
+    const degraded = reality.agents.flatMap(a => [...a.broken, ...a.degraded].filter(v => v.partial.length))
+    if (degraded.length) {
+      const features = [...new Set(reality.agents.flatMap(a => [...a.broken, ...a.degraded]).flatMap(v => v.partial))]
+      list.push({
+        severity: 'warn',
+        html: `${degraded.length} targeted version${degraded.length > 1 ? 's' : ''} only partially support ${features.map(title).join(', ')}: check the notes of these features.`,
+      })
+    }
+    // Prefixes
+    const prefixed = ids.filter(id => store.support(id).agents.some(a => a.prefix))
+    if (prefixed.length && audit && !audit.tooling.prefixers.length) {
+      list.push({ severity: 'warn', html: `${prefixed.map(title).join(', ')} need${prefixed.length > 1 ? '' : 's'} vendor prefixes on some targets, but no prefixer (Autoprefixer, Lightning CSS…) was found.` })
+    }
+    if (syntaxSkipped.length) {
+      list.push({
+        severity: 'info',
+        html: `${syntaxSkipped.length} JavaScript syntax feature${syntaxSkipped.length > 1 ? 's are' : ' is'} not counted since ${esc(audit!.tooling.transpilers.join(', '))} can transpile ${syntaxSkipped.length > 1 ? 'them' : 'it'} for the targets: ${syntaxSkipped.map(title).join(', ')}.`,
+      })
+    }
+    if (audit?.skipped || audit?.truncated) {
+      list.push({ severity: 'info', html: `The audit is partial: ${audit.truncated ? 'the repository is too large for the GitHub API listing' : `${audit.skipped} files were not scanned (limit reached)`}. Audit a sub-folder for a complete result.` })
+    }
+    if (!broken.length && !degraded.length && ids.length) {
+      list.push({ severity: 'ok', html: `The ${ids.length} feature${ids.length > 1 ? 's' : ''} checked ${ids.length > 1 ? 'are' : 'is'} supported by all the declared targets.` })
+    }
+    list.push({
+      severity: 'info',
+      html: 'Detection is heuristic: dismiss false positives in the inventory below, and add features the audit cannot see with ☆ in the feature list.',
+    })
+    return list
+  }
+
+  private renderInventory(): string {
+    const project = store.project
+    const inventory = store.inventory()
+    const findings = new Map((project.audit?.findings ?? []).map(f => [f.feature, f]))
+    const ignored = (project.ignored ?? []).filter(id => findings.has(id))
+    const title = (id: string) => store.db.features[id]?.title ?? id
+    const rows = inventory
+      .map(id => ({ id, s: store.support(id), f: findings.get(id), origin: store.origin(id)! }))
+      .sort((a, b) => ['unsupported', 'partial', 'unknown', 'supported'].indexOf(a.s.verdict) - ['unsupported', 'partial', 'unknown', 'supported'].indexOf(b.s.verdict) || title(a.id).localeCompare(title(b.id)))
+    const link = (file: string, line: number) => {
+      const loc = `${file}:${line}`
+      const base = project.audit?.blobUrl
+      return base ? `<a href="${esc(`${base}${file}#L${line}`)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`
+    }
+    return `
+      <section class="card">
+        <div class="head">
+          <h3>Inventory of ${esc(project.name)} (${inventory.length})</h3>
+          <a href="#/" class="small">${icon('plus')} Add features manually</a>
+        </div>
+        ${
+          rows.length
+            ? `<table>
+          <thead><tr><th>Feature</th><th>Support</th><th class="hide-sm">Found in</th><th></th></tr></thead>
+          <tbody>${rows
+            .map(
+              ({ id, s, f, origin }) => `<tr>
+              <td><a href="#/feature/${esc(id)}">${esc(title(id))}</a>
+                ${origin !== 'manual' ? `<span class="tag audit" title="Detected by the audit">audit${f?.kind === 'syntax' ? ' · syntax' : ''}</span>` : ''}
+                ${origin !== 'audit' ? '<span class="tag" title="Added manually">manual</span>' : ''}</td>
+              <td>${verdictBadge(s.verdict)}</td>
+              <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!.file, f.occurrences[0]!.line)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
+              <td class="actions"><button data-toggle="${esc(id)}" class="danger" title="${origin === 'manual' ? 'Remove from the inventory' : 'Dismiss: this is a false positive or not shipped to browsers'}">${icon(origin === 'manual' ? 'trash' : 'eyeOff')} ${origin === 'manual' ? 'Remove' : 'Dismiss'}</button></td>
+            </tr>`,
+            )
+            .join('')}</tbody>
+        </table>`
+            : '<p class="muted small">No feature yet: run an audit above, or star (☆) features in the feature list.</p>'
+        }
+        ${
+          ignored.length
+            ? `<details><summary>${ignored.length} dismissed feature${ignored.length > 1 ? 's' : ''}</summary>
+            <table><tbody>${ignored
+              .map(id => `<tr><td><a href="#/feature/${esc(id)}">${esc(title(id))}</a></td><td class="occ hide-sm">${link(findings.get(id)!.occurrences[0]!.file, findings.get(id)!.occurrences[0]!.line)}</td><td class="actions"><button data-toggle="${esc(id)}">${icon('undo')} Restore</button></td></tr>`)
+              .join('')}</tbody></table></details>`
+            : ''
+        }
+      </section>
+    `
+  }
+
+  private async audit(load: () => Promise<AuditSource>) {
+    this.running = true
+    this.error = ''
+    this.progress = { phase: 'Listing files' }
+    this.renderKeepingFocus()
+    try {
+      const source = await load()
+      const result = await runAudit(source, p => {
+        this.progress = p
+        this.updateProgress()
+      })
+      this.includeSyntax = undefined
+      store.setAudit({
+        source: source.label,
+        blobUrl: source.blobUrl,
+        date: Date.now(),
+        filesScanned: result.filesScanned,
+        skipped: result.skipped,
+        truncated: source.truncated,
+        declaredQuery: result.declaredQuery,
+        declaredQueryFile: result.declaredQueryFile,
+        tooling: result.tooling,
+        // Keep the stored audit small
+        findings: result.findings.map(f => ({ ...f, occurrences: f.occurrences.slice(0, 3) })),
+      })
+      if (!result.filesScanned) this.error = 'No CSS, JavaScript/TypeScript or HTML source file found.'
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e)
+    } finally {
+      this.running = false
+      this.renderKeepingFocus()
+    }
+  }
+
+  protected wire() {
+    this.on('submit', '#gh', e => {
+      e.preventDefault()
+      const url = this.$<HTMLInputElement>('#repo').value
+      this.audit(() => gitHubSource(url))
+    })
+    this.on('click', '#pick-folder', () => this.$<HTMLInputElement>('#folder').click())
+    this.on('change', '#folder', (_e, el) => {
+      const files = (el as HTMLInputElement).files
+      if (files?.length) this.audit(async () => localSource(files))
+    })
+    this.on('click', '#clear-audit', () => {
+      if (confirm('Remove the audit results? Features added manually are kept.')) store.setAudit(undefined)
+    })
+    this.on('click', '[data-toggle]', (_e, el) => store.toggleFeature(el.dataset.toggle!))
+    this.on('change', '#include-syntax', (_e, el) => {
+      this.includeSyntax = (el as HTMLInputElement).checked
+      this.renderKeepingFocus()
+    })
+    this.on('click', '#use-code-query', () => {
+      const query = store.project.audit?.declaredQuery
+      if (query) store.update({ query })
+    })
+  }
+}
+
+customElements.define('ciu-audit-view', AuditView)

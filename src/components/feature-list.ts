@@ -33,6 +33,7 @@ export class FeatureList extends Component {
     .star[aria-pressed=true] { color: #e0a800; }
     .title { font-weight: 600; color: var(--text); }
     .title:hover { color: var(--accent); }
+    .audit-tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0.05em 0.4em; vertical-align: middle; }
     .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
     .chip { font-size: 0.75rem; padding: 0.05em 0.5em; border-radius: 4px; white-space: nowrap; }
     .chip.prefix { background: var(--surface-2); color: var(--muted); }
@@ -54,7 +55,7 @@ export class FeatureList extends Component {
   protected render() {
     const { ui, db } = store
     const project = store.project
-    const used = new Set(project.features)
+    const used = new Set(store.inventory())
     let ids = searchFeatures(db, ui.search)
     if (ui.category) ids = ids.filter(id => db.features[id]!.categories.includes(ui.category))
     if (ui.onlyUsed) ids = ids.filter(id => used.has(id))
@@ -63,7 +64,7 @@ export class FeatureList extends Component {
     for (const s of supports) counts[s.verdict]++
     const shown = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
     const categories = [...new Set(Object.values(db.features).flatMap(f => f.categories))].sort()
-    const usedSupports = project.features.filter(id => db.features[id]).map(id => store.support(id))
+    const usedSupports = [...used].map(id => store.support(id))
     const noTargets = !store.targets.targets.length
 
     this.root.innerHTML = `
@@ -93,7 +94,7 @@ export class FeatureList extends Component {
           shown.length
             ? `<ul>${shown.slice(0, this.limit).map(s => this.renderRow(s, used.has(s.id))).join('')}</ul>
                ${shown.length > this.limit ? `<div class="more"><button id="more">${icon('chevronDown')} Show ${Math.min(PAGE, shown.length - this.limit)} more of ${shown.length - this.limit}</button></div>` : ''}`
-            : `<p class="empty muted">${ui.onlyUsed && !used.size ? 'Star features (☆) to mark them as used by this project.' : 'No feature matches.'}</p>`
+            : `<p class="empty muted">${ui.onlyUsed && !used.size ? 'Star features (☆) or run an audit of the code to build this project\'s inventory.' : 'No feature matches.'}</p>`
         }
       </div>
     `
@@ -126,8 +127,8 @@ export class FeatureList extends Component {
     if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
     return `
       <li>
-        <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? 'Used by this project' : 'Mark as used by this project'}">${used ? '★' : '☆'}</button>
-        <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}</a>
+        <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? (store.origin(s.id) === 'audit' ? 'Detected by the code audit — click to dismiss' : 'In the inventory of this project — click to remove') : 'Add to the inventory of this project'}">${used ? '★' : '☆'}</button>
+        <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
         <span class="right">
           <span class="cov" title="Share of targeted users with full support">${percent(s.supportedUsage, s.targetedUsage)}</span>
           ${verdictBadge(s.verdict)}
