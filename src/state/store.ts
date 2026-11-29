@@ -1,0 +1,204 @@
+import { featureSupport, type FeatureSupport, type Verdict } from '../data/support'
+import { resolveQuery, type Resolution } from '../data/targets'
+import type { CaniuseDb, Project } from '../data/types'
+
+const STORAGE_KEY = 'caniuseonmyproject:v1'
+const LEGACY_KEY = 'projects'
+
+export type VerdictFilter = Verdict | 'all'
+
+export interface UiState {
+  search: string
+  verdict: VerdictFilter
+  category: string
+  onlyUsed: boolean
+  /** Feature id displayed in detail, from the URL hash */
+  feature?: string
+}
+
+interface Persisted {
+  projects: Project[]
+  activeId?: string
+}
+
+function uid(): string {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+export function newProject(name = 'My project', query = 'defaults', features: string[] = []): Project {
+  return { id: uid(), name, query, features }
+}
+
+/** Reads the projects stored by the 2019 Angular prototype */
+function migrateLegacy(raw: string): Project[] {
+  const legacy = JSON.parse(raw) as { name: string; features?: { name: string }[]; platforms?: { name: string }[] }[]
+  return legacy.map(p =>
+    newProject(p.name, (p.platforms ?? []).map(pl => pl.name).join(', ') || 'defaults', (p.features ?? []).map(f => f.name)),
+  )
+}
+
+function isProject(p: unknown): p is Project {
+  const o = p as Project
+  return !!o && typeof o.name === 'string' && typeof o.query === 'string' && Array.isArray(o.features)
+}
+
+export class Store extends EventTarget {
+  db!: CaniuseDb
+  projects: Project[] = []
+  activeId?: string
+  ui: UiState = { search: '', verdict: 'all', category: '', onlyUsed: false }
+
+  private resolution?: { query: string; result: Resolution }
+  private supportCache = new Map<string, FeatureSupport>()
+
+  constructor() {
+    super()
+    this.load()
+    // Keep several open tabs in sync instead of letting them overwrite each other
+    window.addEventListener('storage', e => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return
+      const activeId = this.activeId
+      this.load()
+      if (this.projects.some(p => p.id === activeId)) this.activeId = activeId
+      this.resolution = undefined
+      this.supportCache.clear()
+      this.emit('projects')
+    })
+  }
+
+  // ---- Persistence ----
+
+  private load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if (raw) {
+        const data = JSON.parse(raw) as Persisted
+        this.projects = data.projects.filter(isProject)
+        this.activeId = data.activeId
+      } else {
+        const legacy = localStorage.getItem(LEGACY_KEY)
+        if (legacy) this.projects = migrateLegacy(legacy)
+      }
+    } catch (e) {
+      console.warn('Could not read stored projects', e)
+    }
+    if (!this.projects.length) this.projects = [newProject()]
+    if (!this.projects.some(p => p.id === this.activeId)) this.activeId = this.projects[0]!.id
+  }
+
+  private save() {
+    const data: Persisted = { projects: this.projects, activeId: this.activeId }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+  }
+
+  private emit(what: 'projects' | 'ui') {
+    this.dispatchEvent(new CustomEvent('change', { detail: what }))
+  }
+
+  // ---- Projects ----
+
+  get project(): Project {
+    return this.projects.find(p => p.id === this.activeId) ?? this.projects[0]!
+  }
+
+  select(id: string) {
+    this.activeId = id
+    this.save()
+    this.emit('projects')
+  }
+
+  add(project = newProject(`Project ${this.projects.length + 1}`)) {
+    this.projects.push(project)
+    this.select(project.id)
+    return project
+  }
+
+  update(changes: Partial<Omit<Project, 'id'>>) {
+    Object.assign(this.project, changes)
+    if ('query' in changes || 'features' in changes) this.supportCache.clear()
+    this.save()
+    this.emit('projects')
+  }
+
+  remove(id = this.activeId) {
+    this.projects = this.projects.filter(p => p.id !== id)
+    if (!this.projects.length) this.projects.push(newProject())
+    this.select(this.projects[0]!.id)
+  }
+
+  toggleFeature(featureId: string) {
+    const features = this.project.features.includes(featureId)
+      ? this.project.features.filter(f => f !== featureId)
+      : [...this.project.features, featureId]
+    this.update({ features })
+  }
+
+  /** Replaces or merges projects from an exported JSON file */
+  importProjects(json: string) {
+    const data = JSON.parse(json)
+    const list: unknown[] = Array.isArray(data) ? data : Array.isArray(data.projects) ? data.projects : [data]
+    const imported = list.filter(isProject).map(p => ({ ...newProject(p.name, p.query, p.features) }))
+    if (!imported.length) throw new Error('No project found in this file')
+    this.projects.push(...imported)
+    this.select(imported[0]!.id)
+    return imported.length
+  }
+
+  exportProjects(): string {
+    return JSON.stringify({ projects: this.projects.map(({ id: _id, ...p }) => p) }, null, 2)
+  }
+
+  shareUrl(project = this.project): string {
+    const payload = JSON.stringify({ name: project.name, query: project.query, features: project.features })
+    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(payload)))
+    return `${location.origin}${location.pathname}#share=${encodeURIComponent(encoded)}`
+  }
+
+  /** Imports a project from a share link hash, returns true if one was found */
+  acceptShare(hash: string): boolean {
+    const m = hash.match(/^#share=(.+)$/)
+    if (!m) return false
+    try {
+      const bytes = Uint8Array.from(atob(decodeURIComponent(m[1]!)), c => c.charCodeAt(0))
+      const p = JSON.parse(new TextDecoder().decode(bytes))
+      if (!isProject(p)) return false
+      const existing = this.projects.find(x => x.name === p.name && x.query === p.query)
+      if (existing) {
+        existing.features = [...new Set([...existing.features, ...p.features])]
+        this.supportCache.clear()
+        this.select(existing.id)
+      } else {
+        this.add(newProject(p.name, p.query, p.features))
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // ---- Support ----
+
+  get targets(): Resolution {
+    const query = this.project.query
+    if (this.resolution?.query !== query) this.resolution = { query, result: resolveQuery(query) }
+    return this.resolution.result
+  }
+
+  support(featureId: string): FeatureSupport {
+    let s = this.supportCache.get(featureId)
+    if (!s) {
+      s = featureSupport(this.db, featureId, this.targets.targets)
+      this.supportCache.set(featureId, s)
+    }
+    return s
+  }
+
+  // ---- UI ----
+
+  setUi(changes: Partial<UiState>) {
+    Object.assign(this.ui, changes)
+    this.emit('ui')
+  }
+}
+
+export const store = new Store()

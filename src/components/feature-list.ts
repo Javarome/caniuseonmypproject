@@ -1,0 +1,162 @@
+import { searchFeatures } from '../data/search'
+import type { FeatureSupport, Verdict } from '../data/support'
+import { formatVersions } from '../data/targets'
+import { store, type VerdictFilter } from '../state/store'
+import { esc, percent } from '../util/html'
+import { Component } from './base'
+import { LEVEL_LABEL, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
+
+const PAGE = 100
+const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
+
+/** Searchable list of caniuse features with their support verdict for the current project */
+export class FeatureList extends Component {
+  static styles = `
+    :host { display: flex; flex-direction: column; gap: 1rem; }
+    .toolbar { padding: 0.85rem; display: flex; flex-direction: column; gap: 0.7rem; position: sticky; top: 0.5rem; z-index: 1; }
+    .search { font-size: 1.05rem; padding: 0.6em 0.8em; }
+    .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; border-left: 1px solid var(--border); font-size: 0.83rem; }
+    .seg button:first-child { border-left: 0; }
+    .seg button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .filters select { width: auto; font-size: 0.83rem; padding: 0.3em 0.5em; }
+    .toggle { display: inline-flex; gap: 0.35em; align-items: center; }
+    .toggle-label { all: unset; font-size: 0.83rem; cursor: pointer; }
+    .summary { font-size: 0.9rem; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.25rem 0.75rem; align-items: center; padding: 0.7rem 1rem; border-top: 1px solid var(--border); }
+    li:first-child { border-top: 0; }
+    .star { font-size: 1.15rem; padding: 0.1em 0.3em; color: var(--muted); }
+    .star[aria-pressed=true] { color: #e0a800; }
+    .title { font-weight: 600; color: var(--text); }
+    .title:hover { color: var(--accent); }
+    .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+    .chip { font-size: 0.75rem; padding: 0.05em 0.5em; border-radius: 4px; white-space: nowrap; }
+    .chip.prefix { background: var(--surface-2); color: var(--muted); }
+    .right { display: flex; gap: 0.6rem; align-items: center; }
+    .cov { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.2em; text-align: right; }
+    @media (max-width: 560px) {
+      li { grid-template-columns: auto 1fr; }
+      .right, .meta { grid-column: 2; }
+    }
+    .project-link { display: none; }
+    @media (max-width: 860px) { .project-link { display: block; } .toolbar { position: static; } }
+    .more { padding: 0.8rem; text-align: center; }
+    .empty { padding: 2rem; text-align: center; }
+  `
+
+  private limit = PAGE
+  private lastSearch = ''
+
+  protected render() {
+    const { ui, db } = store
+    const project = store.project
+    const used = new Set(project.features)
+    let ids = searchFeatures(db, ui.search)
+    if (ui.category) ids = ids.filter(id => db.features[id]!.categories.includes(ui.category))
+    if (ui.onlyUsed) ids = ids.filter(id => used.has(id))
+    const supports = ids.map(id => store.support(id))
+    const counts = Object.fromEntries(VERDICTS.map(v => [v, 0])) as Record<Verdict, number>
+    for (const s of supports) counts[s.verdict]++
+    const shown = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
+    const categories = [...new Set(Object.values(db.features).flatMap(f => f.categories))].sort()
+    const usedSupports = project.features.filter(id => db.features[id]).map(id => store.support(id))
+    const noTargets = !store.targets.targets.length
+
+    this.root.innerHTML = `
+      <div class="toolbar card">
+        <a href="#" id="edit-project" class="project-link small">Checking against <strong>${esc(project.name)}</strong> (${store.targets.targets.length} browser versions) · edit ↓</a>
+        <input type="search" id="search" class="search" placeholder="Can I use… (e.g. container queries, :has, fetch)" value="${esc(ui.search)}" autocomplete="off" aria-label="Search features">
+        <div class="filters">
+          <div class="seg" role="group" aria-label="Filter by verdict">
+            <button data-verdict="all" aria-pressed="${ui.verdict === 'all'}">All ${supports.length}</button>
+            ${VERDICTS.filter(v => counts[v] || ui.verdict === v)
+              .map(v => `<button data-verdict="${v}" aria-pressed="${ui.verdict === v}" title="${VERDICT_LABEL[v]}">${VERDICT_ICON[v]} ${counts[v]}</button>`)
+              .join('')}
+          </div>
+          <select id="category" aria-label="Category">
+            <option value="">All categories</option>
+            ${categories.map(c => `<option ${c === ui.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+          <span class="toggle"><input type="checkbox" id="only-used" ${ui.onlyUsed ? 'checked' : ''}><label for="only-used" class="toggle-label">★ Used by ${esc(project.name)} (${used.size})</label></span>
+        </div>
+      </div>
+
+      ${noTargets ? `<div class="card summary error">This project has no browser targets: define a Browserslist query to check support.</div>` : ''}
+      ${usedSupports.length ? this.renderUsedSummary(usedSupports) : ''}
+
+      <div class="card">
+        ${
+          shown.length
+            ? `<ul>${shown.slice(0, this.limit).map(s => this.renderRow(s, used.has(s.id))).join('')}</ul>
+               ${shown.length > this.limit ? `<div class="more"><button id="more">Show ${Math.min(PAGE, shown.length - this.limit)} more of ${shown.length - this.limit}</button></div>` : ''}`
+            : `<p class="empty muted">${ui.onlyUsed && !used.size ? 'Star features (☆) to mark them as used by this project.' : 'No feature matches.'}</p>`
+        }
+      </div>
+    `
+  }
+
+  private renderUsedSummary(supports: FeatureSupport[]): string {
+    const failing = supports.filter(s => s.verdict === 'unsupported')
+    const partial = supports.filter(s => s.verdict === 'partial')
+    const verdict: Verdict = failing.length ? 'unsupported' : partial.length ? 'partial' : 'supported'
+    const text =
+      verdict === 'supported'
+        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} supported by its targets.`
+        : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `${failing.length} not supported` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `${partial.length} partially supported` : ''}.`
+    const problems = [...failing, ...partial]
+      .map(s => `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)}</a>`)
+      .join(' ')
+    return `<div class="card summary">${verdictBadge(verdict)} <span>${text}</span> ${problems}</div>`
+  }
+
+  private renderRow(s: FeatureSupport, used: boolean): string {
+    const f = store.db.features[s.id]!
+    const chips = s.agents
+      .filter(a => a.level !== 'y')
+      .map(a => {
+        const agent = store.db.agents[a.agent]!
+        const bad = a.targets.filter(t => t.level === a.level).map(t => t.version)
+        return `<span class="chip l-${a.level}" title="${esc(LEVEL_LABEL[a.level])}">${esc(agent.abbr)} ${esc(formatVersions(agent.versions, bad))}</span>`
+      })
+    const prefixed = s.agents.filter(a => a.prefix).map(a => store.db.agents[a.agent]!.abbr)
+    if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
+    return `
+      <li>
+        <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? 'Used by this project' : 'Mark as used by this project'}">${used ? '★' : '☆'}</button>
+        <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}</a>
+        <span class="right">
+          <span class="cov" title="Share of targeted users with full support">${percent(s.supportedUsage, s.targetedUsage)}</span>
+          ${verdictBadge(s.verdict)}
+        </span>
+        ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
+      </li>`
+  }
+
+  protected wire() {
+    this.on('input', '#search', (_e, el) => {
+      const search = (el as HTMLInputElement).value
+      if (search !== this.lastSearch) this.limit = PAGE
+      this.lastSearch = search
+      store.setUi({ search })
+    })
+    this.on('click', '[data-verdict]', (_e, el) => {
+      this.limit = PAGE
+      store.setUi({ verdict: el.dataset.verdict as VerdictFilter })
+    })
+    this.on('change', '#category', (_e, el) => store.setUi({ category: (el as HTMLSelectElement).value }))
+    this.on('change', '#only-used', (_e, el) => store.setUi({ onlyUsed: (el as HTMLInputElement).checked }))
+    this.on('click', '[data-star]', (_e, el) => store.toggleFeature(el.dataset.star!))
+    this.on('click', '#edit-project', e => {
+      e.preventDefault()
+      this.dispatchEvent(new CustomEvent('ciu-edit-project', { bubbles: true, composed: true }))
+    })
+    this.on('click', '#more', () => {
+      this.limit += PAGE
+      this.renderKeepingFocus()
+    })
+  }
+}
+
+customElements.define('ciu-feature-list', FeatureList)
