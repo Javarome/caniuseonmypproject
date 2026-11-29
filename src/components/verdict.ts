@@ -32,8 +32,8 @@ export function verdictBadge(verdict: Verdict, extra = ''): string {
  */
 export function supportBadge(s: FeatureSupport): string {
   const versions = (n: number) => `${n} version${n > 1 ? 's' : ''}`
-  // caniuse rounds marginal versions to no usage at all: "0%" would read as "not missing"
-  const shareOf = (usage: number) => (usage > 0 ? percent(usage, s.targetedUsage) : '~0%')
+  // caniuse gives marginal versions no usage at all: "0%" would read as "not missing", so say "<0.1%"
+  const shareOf = (usage: number) => (usage > 0 ? percent(usage, s.targetedUsage) : '<0.1%')
   const unmeasured = (usage: number) => (usage > 0 ? '' : ' (no measured usage)')
   if (s.verdict === 'unsupported') {
     const share = shareOf(s.unsupportedUsage)
