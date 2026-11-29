@@ -130,3 +130,32 @@ describe('search', () => {
     expect(searchFeatures(db, 'container queries').length).toBeGreaterThan(0)
   })
 })
+
+describe('target picker', async () => {
+  const { picksFromTargets, queryFromPicks, isContinuous, isSingleVersion, PLATFORMS } = await import('./picker')
+  it('reads the oldest targeted version of each browser from any query', () => {
+    const { targets } = resolveQuery('defaults')
+    const picks = picksFromTargets(db, targets)
+    expect(picks.has('chrome')).toBe(true)
+    const chromeVersions = targets.filter(t => t.agent === 'chrome').map(t => Number(t.version))
+    expect(Number(picks.get('chrome'))).toBe(Math.min(...chromeVersions))
+  })
+  it('generates an explicit query that Browserslist resolves back to the same picks', () => {
+    const picks = new Map([['chrome', '109'], ['ios_saf', '15.2-15.3'], ['and_chr', '158'], ['op_mini', 'all']])
+    const query = queryFromPicks(db, picks)
+    expect(query).toBe('chrome >= 109, ios_saf >= 15.2, last 1 and_chr version, op_mini all')
+    const { targets, error } = resolveQuery(query)
+    expect(error).toBeUndefined()
+    expect(picksFromTargets(db, targets).get('ios_saf')).toBe('15.2-15.3')
+    expect(isContinuous(db, 'chrome', targets)).toBe(true)
+  })
+  it('tells when a query skips versions', () => {
+    const { targets } = resolveQuery('chrome 109, chrome 120')
+    expect(isContinuous(db, 'chrome', targets)).toBe(false)
+  })
+  it('knows browsers tracked with a single version', () => {
+    expect(isSingleVersion(db, 'and_chr')).toBe(true)
+    expect(isSingleVersion(db, 'chrome')).toBe(false)
+    expect(PLATFORMS.flatMap(p => p.agents).filter(a => !db.agents[a])).toEqual([])
+  })
+})

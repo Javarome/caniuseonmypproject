@@ -1,7 +1,8 @@
-import { extractQuery, formatVersions, groupTargets, PRESETS } from '../data/targets'
+import { extractQuery, PRESETS } from '../data/targets'
 import { store } from '../state/store'
-import { esc, percent } from '../util/html'
+import { esc } from '../util/html'
 import { Component } from './base'
+import './target-picker'
 import { icon } from './icons'
 
 /** Project picker and editor of the project's browser targets */
@@ -33,9 +34,7 @@ export class ProjectEditor extends Component {
 
   protected render() {
     const project = store.project
-    const { targets, error } = store.targets
-    const groups = groupTargets(store.db, targets)
-    const usage = groups.reduce((sum, g) => sum + g.usage, 0)
+    const { error } = store.targets
     this.root.innerHTML = `
       <section class="card">
         <div>
@@ -72,22 +71,7 @@ export class ProjectEditor extends Component {
         </div>
       </section>
 
-      <section class="card">
-        <div class="coverage">
-          <span><label>Targets</label><span class="small muted">${targets.length} versions of ${groups.length} browsers</span></span>
-          <span title="Share of global users browsing with one of these versions"><strong>${percent(usage, 100)}</strong> <span class="small muted">of users</span></span>
-        </div>
-        ${
-          groups.length
-            ? `<ul class="targets">${groups
-                .map(g => {
-                  const agent = store.db.agents[g.agent]!
-                  return `<li><span class="name">${esc(agent.name)}</span><span class="versions" title="${percent(g.usage, 100)} of global users">${esc(formatVersions(agent.versions, g.versions))}</span></li>`
-                })
-                .join('')}</ul>`
-            : '<p class="small muted">No browser targeted yet.</p>'
-        }
-      </section>
+      <ciu-target-picker></ciu-target-picker>
 
       <section class="card">
         <label>All projects</label>

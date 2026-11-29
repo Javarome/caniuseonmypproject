@@ -5,12 +5,13 @@ What if [Can I use](https://caniuse.com) was tailored to your project(s)?
 caniuse.com tells you whether a feature is available *in general*.
 **caniuseonmyproject.com** tells you whether it is supported **by the browsers your project targets**:
 
-- Define one or more projects, each with its browser targets as a [Browserslist](https://browsersl.ist) query
-  (pick a preset, type a query, or paste/load your `package.json` or `.browserslistrc`).
+- Define one or more projects, each with its browser targets as a [Browserslist](https://browsersl.ist) query:
+  pick browsers and minimum versions by platform (desktop, iOS, Android…), choose a preset, type a query,
+  or paste/load your `package.json` or `.browserslistrc`. The picker shows what any query resolves to.
 - Search ~1,450 features — the ~550 of caniuse plus ~900 more from [web-features](https://github.com/web-platform-dx/web-features)
   (MDN browser-compat-data, with their Baseline status): each one gets a verdict for the current project
-  (supported / partial / not supported), the share of targeted users with full support,
-  and the exact targeted versions that fail.
+  (supported / partial / not supported), the share of targeted users concerned by a gap,
+  and the exact targeted versions that fail; sort by smallest gap to find the cheapest fixes.
 - Keep an **inventory** of the features each project uses: star them manually, and/or
 - **Audit the code** of a public GitHub repository (or a local folder): CSS, JS/TS and HTML sources are scanned
   for web platform features: ~150 curated patterns for caniuse features, plus ~3,000 generated from the
