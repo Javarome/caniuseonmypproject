@@ -4,7 +4,7 @@ import { Component } from './base'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { baselineLabel, fullTableLink } from './source'
-import { LEVEL_LABEL, verdictBadge } from './verdict'
+import { LEVEL_LABEL, supportBadge, verdictBadge } from './verdict'
 import type { Level } from '../data/support'
 
 /** Problems first */
@@ -64,7 +64,7 @@ export class FeatureDetail extends Component {
           <button id="star" aria-pressed="${used}">${used ? (origin === 'audit' ? '★ Detected in' : '★ Used by') : '☆ Add to inventory of'} ${esc(store.project.name)}</button>
         </div>
         <div class="top">
-          <span>${verdictBadge(s.verdict)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
+          <span>${supportBadge(s)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
           <span class="small muted" title="Share of the project's targeted users with full support">
             Full support for <strong>${percent(s.supportedUsage, s.targetedUsage)}</strong> of targeted users
           </span>

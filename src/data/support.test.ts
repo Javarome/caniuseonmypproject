@@ -42,6 +42,12 @@ describe('featureSupport', () => {
     expect(s.failing).toBe(1)
     expect(s.agents.find(a => a.agent === 'ie')!.level).toBe('n')
   })
+  it('measures how much of the targets is not supported', () => {
+    const s = featureSupport(db, 'flexbox', [{ agent: 'ie', version: '9' }, { agent: 'chrome', version: '120' }])
+    const ie9 = db.agents.ie!.usage[db.agents.ie!.versions.indexOf('9')]!
+    expect(s.unsupportedUsage).toBe(ie9)
+    expect(s.partialCount).toBe(0)
+  })
   it('reports partial support', () => {
     const s = featureSupport(db, 'flexbox', [{ agent: 'ie', version: '11' }])
     expect(s.verdict).toBe('partial')

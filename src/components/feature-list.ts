@@ -6,7 +6,7 @@ import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { sourceTags } from './source'
-import { LEVEL_LABEL, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
+import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
 
 const PAGE = 100
 const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
@@ -39,7 +39,6 @@ export class FeatureList extends Component {
     .chip { font-size: 0.75rem; padding: 0.05em 0.5em; border-radius: 4px; white-space: nowrap; }
     .chip.prefix { background: var(--surface-2); color: var(--muted); }
     .right { display: flex; gap: 0.6rem; align-items: center; }
-    .cov { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.2em; text-align: right; }
     @media (max-width: 560px) {
       li { grid-template-columns: auto 1fr; }
       .right, .meta { grid-column: 2; }
@@ -110,7 +109,10 @@ export class FeatureList extends Component {
         ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} supported by its targets.`
         : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `${failing.length} not supported` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `${partial.length} partially supported` : ''}.`
     const problems = [...failing, ...partial]
-      .map(s => `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)}</a>`)
+      .map(s => {
+        const share = percent(s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage, s.targetedUsage)
+        return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
+      })
       .join(' ')
     return `<div class="card summary">${verdictBadge(verdict)} <span>${text}</span> ${problems}</div>`
   }
@@ -131,8 +133,7 @@ export class FeatureList extends Component {
         <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? (store.origin(s.id) === 'audit' ? 'Detected by the code audit — click to dismiss' : 'In the inventory of this project — click to remove') : 'Add to the inventory of this project'}">${used ? '★' : '☆'}</button>
         <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${sourceTags(f)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
         <span class="right">
-          <span class="cov" title="Share of targeted users with full support">${percent(s.supportedUsage, s.targetedUsage)}</span>
-          ${verdictBadge(s.verdict)}
+          ${supportBadge(s)}
         </span>
         ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
       </li>`

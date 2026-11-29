@@ -83,6 +83,12 @@ export interface FeatureSupport {
   supportedUsage: number
   /** Number of targeted versions that do not support the feature */
   failing: number
+  /** Global usage share (%) of targeted versions that do not support the feature */
+  unsupportedUsage: number
+  /** Number of targeted versions with partial or prefixed support */
+  partialCount: number
+  /** Global usage share (%) of targeted versions with partial or prefixed support */
+  partialUsage: number
 }
 
 const LEVEL_RANK: Record<Level, number> = { y: 0, u: 1, a: 2, n: 3 }
@@ -117,6 +123,9 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
   let targetedUsage = 0
   let supportedUsage = 0
   let failing = 0
+  let unsupportedUsage = 0
+  let partialCount = 0
+  let partialUsage = 0
   let known = 0
   let hasPartial = false
 
@@ -136,9 +145,16 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     entry.prefix ||= flags.prefix
     targetedUsage += usage
     if (flags.level === 'y') supportedUsage += usage
-    if (flags.level === 'n') failing++
+    if (flags.level === 'n') {
+      failing++
+      unsupportedUsage += usage
+    }
     if (flags.level !== 'u') known++
-    if (flags.level === 'a' || flags.prefix) hasPartial = true
+    if (flags.level === 'a' || (flags.level === 'y' && flags.prefix)) {
+      hasPartial = true
+      partialCount++
+      partialUsage += usage
+    }
   }
 
   for (const entry of byAgent.values()) {
@@ -154,5 +170,8 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     targetedUsage,
     supportedUsage,
     failing,
+    unsupportedUsage,
+    partialCount,
+    partialUsage,
   }
 }

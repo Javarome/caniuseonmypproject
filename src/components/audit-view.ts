@@ -8,7 +8,7 @@ import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
-import { verdictBadge } from './verdict'
+import { supportBadge } from './verdict'
 
 type Severity = 'error' | 'warn' | 'info' | 'ok'
 
@@ -332,7 +332,7 @@ export class AuditView extends Component {
                   .mitigations(id)
                   .map(m => `<span class="tag mitigation" title="${esc(describeMitigations([m]))}">${esc(MITIGATION_LABEL[m.type])}</span>`)
                   .join(' ')}</td>
-              <td>${verdictBadge(s.verdict)}</td>
+              <td>${supportBadge(s)}</td>
               <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!.file, f.occurrences[0]!.line)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
               <td class="actions">${
                 s.verdict !== 'supported' || (project.fallbacks ?? []).includes(id)
