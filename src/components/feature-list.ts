@@ -6,7 +6,7 @@ import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { sourceTags } from './source'
-import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL, verdictBadge } from './verdict'
+import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL } from './verdict'
 
 const PAGE = 100
 const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
@@ -26,6 +26,9 @@ export class FeatureList extends Component {
     .filters select { width: auto; font-size: 0.83rem; padding: 0.3em 2em 0.3em 0.5em; background-position: right 0.5em center; }
     .toggle { display: inline-flex; gap: 0.35em; align-items: center; }
     .toggle-label { all: unset; font-size: 0.83rem; cursor: pointer; }
+    .t-n { color: var(--n); font-weight: 600; }
+    .t-a { color: var(--a); font-weight: 600; }
+    .t-y { color: var(--y); font-weight: 600; }
     .summary { font-size: 0.9rem; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.25rem 0.75rem; align-items: center; padding: 0.7rem 1rem; border-top: 1px solid var(--border); }
@@ -109,11 +112,10 @@ export class FeatureList extends Component {
   private renderUsedSummary(supports: FeatureSupport[]): string {
     const failing = supports.filter(s => s.verdict === 'unsupported')
     const partial = supports.filter(s => s.verdict === 'partial')
-    const verdict: Verdict = failing.length ? 'unsupported' : partial.length ? 'partial' : 'supported'
     const text =
-      verdict === 'supported'
-        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} supported by its targets.`
-        : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `${failing.length} not supported` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `${partial.length} partially supported` : ''}.`
+      !failing.length && !partial.length
+        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} <span class="t-y">supported</span> by its targets.`
+        : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `<span class="t-n">${failing.length} not supported</span>` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `<span class="t-a">${partial.length} partially supported</span>` : ''}.`
     const problems = [...failing, ...partial]
       .map(s => {
         const usage = s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage
@@ -121,7 +123,7 @@ export class FeatureList extends Component {
         return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
       })
       .join(' ')
-    return `<div class="card summary">${verdictBadge(verdict)} <span>${text}</span> ${problems}</div>`
+    return `<div class="card summary"><span>${text}</span> ${problems}</div>`
   }
 
   private renderRow(s: FeatureSupport, used: boolean): string {
