@@ -1,9 +1,19 @@
+import { API_IDENTIFIERS, GRACEFUL_CSS, guardPatterns, POLYFILL_PACKAGES, polyfillServiceFeatures } from './mitigations'
 import { LANG_BY_EXTENSION, PREPROCESSED_CSS, RULES, type Lang, type Rule, type RuleKind } from './rules'
 
 export interface Occurrence {
   file: string
   line: number
   snippet: string
+}
+
+/** How the code copes with the feature where it is not supported */
+export interface Mitigation {
+  type: 'polyfill' | 'guard' | 'graceful' | 'manual'
+  /** Package name, feature-detection snippet… */
+  detail: string
+  file?: string
+  line?: number
 }
 
 export interface Finding {
@@ -13,6 +23,7 @@ export interface Finding {
   count: number
   /** First occurrences, as evidence */
   occurrences: Occurrence[]
+  mitigations?: Mitigation[]
 }
 
 export interface Tooling {
@@ -80,8 +91,38 @@ function lineAt(starts: number[], index: number): number {
   return lo + 1
 }
 
+interface Located {
+  text: string
+  file: string
+  line: number
+}
+
+const GUARDS: [string, RegExp[]][] = Object.entries(API_IDENTIFIERS).map(([feature, idents]) => [
+  feature,
+  idents.flatMap(guardPatterns).map(r => new RegExp(r.source, 'g')),
+])
+
+const CSS_PATTERNS_BY_FEATURE = new Map<string, RegExp[]>()
+for (const r of RULES) {
+  if (r.kind !== 'css' || r.block) continue
+  CSS_PATTERNS_BY_FEATURE.set(r.feature, [...(CSS_PATTERNS_BY_FEATURE.get(r.feature) ?? []), r.pattern])
+}
+
+/** npm package name from an import specifier ("@scope/pkg/sub" → "@scope/pkg") */
+function packageName(specifier: string): string | undefined {
+  if (/^[./]|^[a-z]+:/i.test(specifier)) return undefined
+  const parts = specifier.split('/')
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+}
+
 export class Scanner {
   private findings = new Map<string, Finding>()
+  /** Features with at least one occurrence that does not degrade gracefully */
+  private notGraceful = new Set<string>()
+  private supportsConditions: Located[] = []
+  private guards = new Map<string, Located>()
+  private imports = new Map<string, Located>()
+  private services: { features: string[]; src: Located }[] = []
   filesScanned = 0
 
   /** Scans one source file and accumulates its findings */
@@ -99,6 +140,7 @@ export class Scanner {
       if (!f) this.findings.set(rule.feature, (f = { feature: rule.feature, kind: rule.kind, count: 0, occurrences: [] }))
       // A feature detected as both syntax and API/CSS is reported with the more significant kind
       if (f.kind === 'syntax' && rule.kind !== 'syntax') f.kind = rule.kind
+      if (rule.kind === 'api' || rule.kind === 'syntax') this.notGraceful.add(rule.feature)
       f.count++
       if (f.occurrences.length < MAX_OCCURRENCES && !f.occurrences.some(o => o.file === path && o.line === line)) {
         f.occurrences.push({ file: path, line, snippet: (lines[line - 1] ?? '').trim().slice(0, 160) })
@@ -117,9 +159,62 @@ export class Scanner {
       rule.global.lastIndex = 0
       for (const m of code.matchAll(rule.global)) record(rule, m.index!)
     }
+    this.collectMitigations(path, lang, code, starts)
   }
 
-  get results(): Finding[] {
+  /** Records feature detection, imports and polyfill scripts found in a file */
+  private collectMitigations(file: string, lang: Lang, code: string, starts: number[]) {
+    const at = (text: string, index: number): Located => ({ text: text.trim().slice(0, 120), file, line: lineAt(starts, index) })
+    for (const m of code.matchAll(/@supports\s+([^{;]+)\{/g)) this.supportsConditions.push(at(m[1]!, m.index!))
+    if (lang === 'css') return
+    // CSS.supports('display', 'grid') or CSS.supports('(display: grid)')
+    for (const m of code.matchAll(/CSS\.supports\(\s*(['"`])([^'"`]+)\1\s*(?:,\s*(['"`])([^'"`]*)\3)?\s*\)/g)) {
+      this.supportsConditions.push(at(m[4] !== undefined ? `${m[2]}: ${m[4]}` : m[2]!, m.index!))
+    }
+    for (const [feature, patterns] of GUARDS) {
+      if (this.guards.has(feature)) continue
+      for (const p of patterns) {
+        p.lastIndex = 0
+        const m = p.exec(code)
+        if (m) {
+          this.guards.set(feature, at(m[0], m.index))
+          break
+        }
+      }
+    }
+    for (const m of code.matchAll(/(?:\bimport\s+(?:[\w${}\s,*]+\s+from\s+)?|\brequire\(\s*|\bimport\(\s*)['"]([^'"]+)['"]/g)) {
+      const pkg = packageName(m[1]!)
+      if (pkg && POLYFILL_PACKAGES[pkg] && !this.imports.has(pkg)) this.imports.set(pkg, at(m[0], m.index!))
+    }
+    for (const m of code.matchAll(/<script[^>]+src\s*=\s*["']([^"']+)["']/g)) {
+      const features = polyfillServiceFeatures(m[1]!)
+      if (features) this.services.push({ features, src: at(m[1]!, m.index!) })
+    }
+  }
+
+  /** Findings with their mitigations; `dependencies` are the package.json dependency names */
+  results(dependencies: string[] = []): Finding[] {
+    const polyfills = new Map<string, Mitigation[]>()
+    const addPolyfill = (feature: string, m: Mitigation) => polyfills.set(feature, [...(polyfills.get(feature) ?? []), m])
+    for (const dep of dependencies) for (const f of POLYFILL_PACKAGES[dep] ?? []) addPolyfill(f, { type: 'polyfill', detail: dep, file: 'package.json' })
+    for (const [pkg, loc] of this.imports) {
+      if (dependencies.includes(pkg)) continue
+      for (const f of POLYFILL_PACKAGES[pkg]!) addPolyfill(f, { type: 'polyfill', detail: pkg, file: loc.file, line: loc.line })
+    }
+    for (const { features, src } of this.services) for (const f of features) addPolyfill(f, { type: 'polyfill', detail: src.text, file: src.file, line: src.line })
+
+    for (const f of this.findings.values()) {
+      const mitigations: Mitigation[] = [...(polyfills.get(f.feature) ?? [])]
+      const guard = this.guards.get(f.feature)
+      if (guard) mitigations.push({ type: 'guard', detail: guard.text, file: guard.file, line: guard.line })
+      const cssPatterns = CSS_PATTERNS_BY_FEATURE.get(f.feature) ?? []
+      const supports = this.supportsConditions.find(c => cssPatterns.some(p => p.test(c.text)))
+      if (supports) mitigations.push({ type: 'guard', detail: `@supports ${supports.text}`, file: supports.file, line: supports.line })
+      if (GRACEFUL_CSS.has(f.feature) && !this.notGraceful.has(f.feature)) {
+        mitigations.push({ type: 'graceful', detail: 'ignored by browsers that do not support it' })
+      }
+      f.mitigations = mitigations.length ? mitigations : undefined
+    }
     return [...this.findings.values()].sort((a, b) => b.count - a.count)
   }
 }

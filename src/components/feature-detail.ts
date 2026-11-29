@@ -2,6 +2,7 @@ import { store } from '../state/store'
 import { esc, inlineMarkdown, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
+import { describeMitigations } from './mitigation'
 import { LEVEL_LABEL, verdictBadge } from './verdict'
 import type { Level } from '../data/support'
 
@@ -112,6 +113,7 @@ export class FeatureDetail extends Component {
         finding && origin
           ? `<section class="card"><h3>Found in ${esc(store.project.name)}'s code</h3>
               <p class="small muted">${finding.count} occurrence${finding.count > 1 ? 's' : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
+              ${store.mitigations(id).length ? `<p class="small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(store.mitigations(id)))}</p>` : ''}
               <ul class="evidence">${finding.occurrences
                 .map(o => {
                   const loc = `${o.file}:${o.line}`

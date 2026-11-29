@@ -8,10 +8,10 @@ import { parseGitHubUrl } from './sources'
 
 const db: CaniuseDb = JSON.parse(readFileSync(new URL('../../public/data/caniuse.json', import.meta.url), 'utf8'))
 
-const scan = (files: Record<string, string>) => {
+const scan = (files: Record<string, string>, deps: string[] = []) => {
   const s = new Scanner()
   for (const [path, content] of Object.entries(files)) s.scan(path, content)
-  return Object.fromEntries(s.results.map(f => [f.feature, f]))
+  return Object.fromEntries(s.results(deps).map(f => [f.feature, f]))
 }
 
 describe('rules', () => {
@@ -70,6 +70,38 @@ describe('scanner', () => {
   })
 })
 
+describe('mitigations', () => {
+  it('detects polyfills from dependencies and imports', () => {
+    const found = scan({ 'src/a.ts': "import 'intersection-observer'\nnew IntersectionObserver(cb)\nfetch(u)" }, ['whatwg-fetch'])
+    expect(found['intersectionobserver']!.mitigations).toEqual([{ type: 'polyfill', detail: 'intersection-observer', file: 'src/a.ts', line: 1 }])
+    expect(found['fetch']!.mitigations![0]).toMatchObject({ type: 'polyfill', detail: 'whatwg-fetch' })
+  })
+  it('detects polyfill services', () => {
+    const found = scan({ 'index.html': '<script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=ResizeObserver"></script><script>new ResizeObserver(f)</script>' })
+    expect(found['resizeobserver']!.mitigations![0]!.type).toBe('polyfill')
+  })
+  it('detects JS feature detection', () => {
+    for (const code of [
+      "if ('IntersectionObserver' in window) new IntersectionObserver(cb)",
+      "if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver(cb)",
+      'if (window.IntersectionObserver) { new IntersectionObserver(cb) }',
+    ]) {
+      expect(scan({ 'a.js': code })['intersectionobserver']!.mitigations?.[0]?.type, code).toBe('guard')
+    }
+    expect(scan({ 'a.js': 'navigator.share?.({ url })' })['web-share']!.mitigations?.[0]?.type).toBe('guard')
+    expect(scan({ 'a.js': 'new IntersectionObserver(cb)' })['intersectionobserver']!.mitigations).toBeUndefined()
+  })
+  it('detects @supports and CSS.supports guards', () => {
+    expect(scan({ 'a.css': '@supports selector(:has(a)) { .a:has(img) { color: red } }' })['css-has']!.mitigations?.[0]?.type).toBe('guard')
+    expect(scan({ 'a.css': '.a { display: grid }', 'b.js': "if (CSS.supports('display', 'grid')) {}" })['css-grid']!.mitigations?.[0]?.type).toBe('guard')
+    expect(scan({ 'a.css': '@supports (display: flex) { .a:has(img) { color: red } }' })['css-has']!.mitigations).toBeUndefined()
+  })
+  it('knows CSS features that degrade gracefully', () => {
+    expect(scan({ 'a.css': 'html { scrollbar-color: red blue }' })['css-scrollbar']!.mitigations?.[0]?.type).toBe('graceful')
+    expect(scan({ 'a.js': 'document.startViewTransition(f)' })['view-transitions']!.mitigations).toBeUndefined()
+  })
+})
+
 describe('github urls', () => {
   it('parses repository URLs', () => {
     expect(parseGitHubUrl('https://github.com/a/b')).toMatchObject({ owner: 'a', repo: 'b' })
@@ -95,6 +127,13 @@ describe('reality', () => {
     expect(r.agents.find(a => a.agent === 'ie')!.degraded).toHaveLength(1)
     expect(r.declaredWorkingUsage).toBe(r.declaredUsage)
     expect(r.declaredFullUsage).toBe(0)
+  })
+  it('does not count mitigated features as breaking', () => {
+    const r = computeReality(db, ['css-has'], [{ agent: 'firefox', version: '115' }], false, new Set(['css-has']))
+    const ff = r.agents.find(a => a.agent === 'firefox')!
+    expect(ff.broken).toEqual([])
+    expect(ff.degraded[0]!.mitigated).toEqual(['css-has'])
+    expect(r.declaredWorkingUsage).toBe(r.declaredUsage)
   })
   it('works everywhere with no features', () => {
     const r = computeReality(db, [], [{ agent: 'chrome', version: '120' }])

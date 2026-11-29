@@ -1,5 +1,6 @@
 import { featureSupport, type FeatureSupport, type Verdict } from '../data/support'
 import { resolveQuery, type Resolution } from '../data/targets'
+import type { Mitigation } from '../audit/scan'
 import type { AuditRecord, CaniuseDb, Project } from '../data/types'
 
 const STORAGE_KEY = 'caniuseonmyproject:v1'
@@ -46,6 +47,7 @@ function isProject(p: unknown): p is Project {
 function cloneProject(p: Project): Project {
   const copy = newProject(p.name, p.query, p.features)
   if (Array.isArray(p.ignored)) copy.ignored = p.ignored
+  if (Array.isArray(p.fallbacks)) copy.fallbacks = p.fallbacks
   if (p.audit && Array.isArray(p.audit.findings)) copy.audit = p.audit
   return copy
 }
@@ -168,6 +170,18 @@ export class Store extends EventTarget {
     } else {
       this.update({ features: [...p.features, featureId] })
     }
+  }
+
+  /** How the project copes with a feature where it is unsupported (from the audit, or marked manually) */
+  mitigations(featureId: string, project = this.project): Mitigation[] {
+    const found = project.audit?.findings.find(f => f.feature === featureId)?.mitigations ?? []
+    const manual: Mitigation[] = (project.fallbacks ?? []).includes(featureId) ? [{ type: 'manual', detail: 'fallback marked manually' }] : []
+    return [...found, ...manual]
+  }
+
+  toggleFallback(featureId: string) {
+    const fallbacks = this.project.fallbacks ?? []
+    this.update({ fallbacks: fallbacks.includes(featureId) ? fallbacks.filter(f => f !== featureId) : [...fallbacks, featureId] })
   }
 
   setAudit(audit: AuditRecord | undefined) {

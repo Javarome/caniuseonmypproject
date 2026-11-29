@@ -93,6 +93,15 @@ function rootConfig(files: { path: string }[], name: string): string | undefined
     .sort((a, b) => a.split('/').length - b.split('/').length)[0]
 }
 
+function dependencyNames(packageJson: string | undefined): string[] {
+  try {
+    const pkg = JSON.parse(packageJson ?? '{}')
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
+  } catch {
+    return []
+  }
+}
+
 export async function runAudit(source: AuditSource, onProgress: (p: Progress) => void): Promise<ScanResult & { skipped: number }> {
   onProgress({ phase: 'Reading project configuration' })
   const pkgPath = rootConfig(source.files, 'package.json')
@@ -139,7 +148,7 @@ export async function runAudit(source: AuditSource, onProgress: (p: Progress) =>
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
   return {
     filesScanned: scanner.filesScanned,
-    findings: scanner.results,
+    findings: scanner.results(dependencyNames(pkg)),
     declaredQuery,
     declaredQueryFile,
     tooling: detectTooling(pkg),

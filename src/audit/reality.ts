@@ -10,6 +10,8 @@ export interface VersionReality {
   missing: string[]
   /** Features only partially supported in this version */
   partial: string[]
+  /** Features not supported in this version, but polyfilled, feature-detected or degrading gracefully */
+  mitigated: string[]
 }
 
 export interface AgentReality {
@@ -20,7 +22,7 @@ export interface AgentReality {
   worksFrom?: string
   /** Targeted versions where at least one feature is not supported */
   broken: VersionReality[]
-  /** Targeted versions with only partial support for some features */
+  /** Targeted versions with only partial support for some features, or relying on mitigations */
   degraded: VersionReality[]
 }
 
@@ -43,8 +45,15 @@ const RANK: Record<Level, number> = { y: 0, u: 1, a: 2, n: 3 }
 /**
  * Computes where code using the given features actually works, compared with the declared targets.
  * Prefixed support counts as full when a CSS prefixer is used, partial otherwise.
+ * Unsupported features listed in `mitigated` (polyfilled, feature-detected…) degrade instead of breaking.
  */
-export function computeReality(db: CaniuseDb, features: string[], targets: Target[], prefixerUsed = false): Reality {
+export function computeReality(
+  db: CaniuseDb,
+  features: string[],
+  targets: Target[],
+  prefixerUsed = false,
+  mitigated: Set<string> = new Set(),
+): Reality {
   const targeted = new Set(targets.map(t => `${t.agent} ${t.version}`))
   const agents: AgentReality[] = []
   let declaredUsage = 0
@@ -60,6 +69,7 @@ export function computeReality(db: CaniuseDb, features: string[], targets: Targe
       let level: Level = 'y'
       const missing: string[] = []
       const partial: string[] = []
+      const mitigatedHere: string[] = []
       for (const id of features) {
         const feature = db.features[id]
         if (!feature) continue
@@ -68,13 +78,16 @@ export function computeReality(db: CaniuseDb, features: string[], targets: Targe
         if (l === 'y' && flags.prefix && !prefixerUsed) l = 'a'
         // Unknown support is not counted as a blocker
         if (l === 'u') continue
-        if (l === 'n') missing.push(id)
+        if (l === 'n' && mitigated.has(id)) {
+          mitigatedHere.push(id)
+          l = 'a'
+        } else if (l === 'n') missing.push(id)
         else if (l === 'a') partial.push(id)
         if (RANK[l] > RANK[level]) level = l
       }
       const usage = agent.usage[i] ?? 0
       const isTargeted = targeted.has(`${agentId} ${version}`)
-      versions.push({ version, level, usage, targeted: isTargeted, missing, partial })
+      versions.push({ version, level, usage, targeted: isTargeted, missing, partial, mitigated: mitigatedHere })
       const works = level === 'y' || level === 'a'
       if (works) worksUsage += usage
       if (level === 'y') worksFullUsage += usage

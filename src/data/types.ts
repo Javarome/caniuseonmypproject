@@ -53,6 +53,8 @@ export interface Project {
   features: string[]
   /** Feature ids detected by the audit but dismissed (false positives) */
   ignored?: string[]
+  /** Feature ids the code provides a fallback for (marked manually) */
+  fallbacks?: string[]
   /** Last audit of the project's code */
   audit?: AuditRecord
 }

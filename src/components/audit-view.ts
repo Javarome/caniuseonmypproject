@@ -6,6 +6,7 @@ import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
+import { describeMitigations, MITIGATION_LABEL } from './mitigation'
 import { verdictBadge } from './verdict'
 
 type Severity = 'error' | 'warn' | 'info' | 'ok'
@@ -16,6 +17,7 @@ interface Warning {
 }
 
 const SEVERITY_ICON: Record<Severity, string> = { error: '✗', warn: '!', info: 'i', ok: '✓' }
+
 
 /** Inventory of the features used by the project, code audit, and declared targets vs reality */
 export class AuditView extends Component {
@@ -32,8 +34,8 @@ export class AuditView extends Component {
     progress { width: 100%; accent-color: var(--accent); }
     .head { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; align-items: baseline; }
     ul.warnings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-    .warnings li { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.6rem; padding: 0.6rem 0.75rem; border-radius: 6px; font-size: 0.9rem; }
-    .warnings .sev { width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 0.8rem; }
+    .warnings > li { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.6rem; padding: 0.6rem 0.75rem; border-radius: 6px; font-size: 0.9rem; }
+    .warnings > li > .sev { width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 0.8rem; }
     .w-error { background: var(--n-soft); } .w-error .sev { background: var(--n); color: var(--surface); }
     .w-warn { background: var(--a-soft); } .w-warn .sev { background: var(--a); color: var(--surface); }
     .w-info { background: var(--surface-2); } .w-info .sev { background: var(--muted); color: var(--surface); }
@@ -52,6 +54,10 @@ export class AuditView extends Component {
     .chip { font-size: 0.75rem; padding: 0.05em 0.45em; border-radius: 4px; white-space: nowrap; }
     .tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; border-radius: 4px; padding: 0.1em 0.4em; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
     .tag.audit { background: var(--accent-soft); color: var(--accent); }
+    .tag.mitigation { background: var(--y-soft); color: var(--y); }
+    .chip.mitigated { background: var(--y-soft); color: var(--y); }
+    td.actions { display: flex; gap: 0.3rem; justify-content: flex-end; flex-wrap: wrap; }
+    td.actions button[aria-pressed=true] { background: var(--y-soft); border-color: var(--y); color: var(--y); }
     td.actions { text-align: right; white-space: nowrap; }
     td.actions button { font-size: 0.8rem; padding: 0.2em 0.55em; }
     .occ { font-size: 0.78rem; overflow-wrap: anywhere; }
@@ -133,7 +139,8 @@ export class AuditView extends Component {
     }
     const { ids, syntaxSkipped } = this.checkedFeatures()
     const prefixerUsed = !!audit?.tooling.prefixers.length
-    const reality = computeReality(store.db, ids, targets, prefixerUsed)
+    const mitigated = new Set(ids.filter(id => store.mitigations(id).length))
+    const reality = computeReality(store.db, ids, targets, prefixerUsed, mitigated)
     const warnings = this.warnings(targets, ids, syntaxSkipped, reality)
     const workingShare = reality.declaredUsage ? reality.declaredWorkingUsage / reality.declaredUsage : 1
     const rows = reality.agents.filter(a => a.versions.some(v => v.targeted))
@@ -171,9 +178,11 @@ export class AuditView extends Component {
               const targetedVersions = a.versions.filter(v => v.targeted).map(v => v.version)
               const missing = [...new Set(a.broken.flatMap(v => v.missing))]
               const partialFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.partial))].filter(id => !missing.includes(id))
+              const mitigatedFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.mitigated))]
               const featureChips = [
                 ...missing.map(id => `<a class="chip l-n" href="#/feature/${esc(id)}" title="Not supported">${esc(title(id))}</a>`),
                 ...partialFeatures.map(id => `<a class="chip l-a" href="#/feature/${esc(id)}" title="Partial support">${esc(title(id))}</a>`),
+                ...mitigatedFeatures.map(id => `<a class="chip mitigated" href="#/feature/${esc(id)}" title="Not supported, but ${esc(describeMitigations(store.mitigations(id)))}">✓ ${esc(title(id))}</a>`),
               ]
               const gap = a.broken.length
                 ? `<span class="chip l-n">${esc(formatVersions(agent.versions, a.broken.map(v => v.version)))}</span>`
@@ -247,6 +256,15 @@ export class AuditView extends Component {
           Remove these versions from the targets, or make sure the code has fallbacks (progressive enhancement) or polyfills${audit?.tooling.polyfills.length ? ` (the code uses ${esc(audit.tooling.polyfills.join(', '))}: check they cover these)` : ''}.`,
       })
     }
+    // Unsupported features the code copes with
+    const mitigatedIds = [...new Set(reality.agents.flatMap(a => [...a.broken, ...a.degraded]).flatMap(v => v.mitigated))]
+    if (mitigatedIds.length) {
+      list.push({
+        severity: 'ok',
+        html: `${mitigatedIds.length} feature${mitigatedIds.length > 1 ? 's' : ''} not supported by some targets ${mitigatedIds.length > 1 ? 'are' : 'is'} handled by the code:
+          <ul style="margin:.3rem 0 0;padding-left:1.1rem">${mitigatedIds.map(id => `<li>${title(id)}: ${esc(describeMitigations(store.mitigations(id)))}</li>`).join('')}</ul>`,
+      })
+    }
     const degraded = reality.agents.flatMap(a => [...a.broken, ...a.degraded].filter(v => v.partial.length))
     if (degraded.length) {
       const features = [...new Set(reality.agents.flatMap(a => [...a.broken, ...a.degraded]).flatMap(v => v.partial))]
@@ -308,10 +326,18 @@ export class AuditView extends Component {
               ({ id, s, f, origin }) => `<tr>
               <td><a href="#/feature/${esc(id)}">${esc(title(id))}</a>
                 ${origin !== 'manual' ? `<span class="tag audit" title="Detected by the audit">audit${f?.kind === 'syntax' ? ' · syntax' : ''}</span>` : ''}
-                ${origin !== 'audit' ? '<span class="tag" title="Added manually">manual</span>' : ''}</td>
+                ${origin !== 'audit' ? '<span class="tag" title="Added manually">manual</span>' : ''}
+                ${store
+                  .mitigations(id)
+                  .map(m => `<span class="tag mitigation" title="${esc(describeMitigations([m]))}">${esc(MITIGATION_LABEL[m.type])}</span>`)
+                  .join(' ')}</td>
               <td>${verdictBadge(s.verdict)}</td>
               <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!.file, f.occurrences[0]!.line)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
-              <td class="actions"><button data-toggle="${esc(id)}" class="danger" title="${origin === 'manual' ? 'Remove from the inventory' : 'Dismiss: this is a false positive or not shipped to browsers'}">${icon(origin === 'manual' ? 'trash' : 'eyeOff')} ${origin === 'manual' ? 'Remove' : 'Dismiss'}</button></td>
+              <td class="actions">${
+                s.verdict !== 'supported' || (project.fallbacks ?? []).includes(id)
+                  ? `<button data-fallback="${esc(id)}" aria-pressed="${(project.fallbacks ?? []).includes(id)}" title="The code has a fallback for browsers without this feature (progressive enhancement)">${icon('shield')} Fallback</button>`
+                  : ''
+              }<button data-toggle="${esc(id)}" class="danger" title="${origin === 'manual' ? 'Remove from the inventory' : 'Dismiss: this is a false positive or not shipped to browsers'}">${icon(origin === 'manual' ? 'trash' : 'eyeOff')} ${origin === 'manual' ? 'Remove' : 'Dismiss'}</button></td>
             </tr>`,
             )
             .join('')}</tbody>
@@ -379,6 +405,7 @@ export class AuditView extends Component {
       if (confirm('Remove the audit results? Features added manually are kept.')) store.setAudit(undefined)
     })
     this.on('click', '[data-toggle]', (_e, el) => store.toggleFeature(el.dataset.toggle!))
+    this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
     this.on('change', '#include-syntax', (_e, el) => {
       this.includeSyntax = (el as HTMLInputElement).checked
       this.renderKeepingFocus()

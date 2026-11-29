@@ -17,6 +17,10 @@ caniuse.com tells you whether a feature is available *in general*.
   - the project's declared targets vs the Browserslist config found in the code (`package.json` / `.browserslistrc`),
   - the share of targeted users who can run the code, browser by browser, and which features break which versions,
   - build tooling (transpilers, prefixers, polyfills) to tell syntax that is compiled away from APIs that must exist.
+  - how the code copes with unsupported features, which then degrade instead of breaking:
+    **polyfills** (dependencies, imports, PostCSS plugins, polyfill services), **feature detection**
+    (`@supports`, `CSS.supports()`, `'X' in window`, `typeof X`, `if (navigator.x)`…), CSS that browsers
+    simply **ignore** (`scrollbar-color`, `::selection`…), or a **fallback** marked manually.
 
   False positives can be dismissed; everything runs in the browser (GitHub API, 2 requests per audit).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
