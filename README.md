@@ -6,8 +6,9 @@ caniuse.com tells you whether a feature is available *in general*.
 **caniuseonmyproject.com** tells you whether it is supported **by the browsers your project targets**:
 
 - Define one or more projects, each with its browser targets as a [Browserslist](https://browsersl.ist) query:
-  pick operating systems, or browsers and minimum versions by platform (desktop, iOS, Android…), choose a preset, type a query,
-  or paste/load your `package.json` or `.browserslistrc`. The picker shows what any query resolves to.
+  pick operating systems, or find and pick browsers with a minimum version (desktop, iOS, Android…), choose a preset,
+  type a query, or paste/load your `package.json` or `.browserslistrc`. The picker shows what any query resolves to,
+  and picking updates the query as little as possible (`defaults` → `defaults, ie >= 10, not firefox > 0`).
 - Search ~1,450 features — the ~550 of caniuse plus ~900 more from [web-features](https://github.com/web-platform-dx/web-features)
   (MDN browser-compat-data, with their Baseline status): each one gets a verdict for the current project
   (supported / partial / not supported), the share of targeted users concerned by a gap,

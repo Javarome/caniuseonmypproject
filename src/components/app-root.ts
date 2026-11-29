@@ -6,7 +6,6 @@ import './audit-view'
 import './feature-detail'
 import './feature-list'
 import './project-editor'
-import './target-picker'
 
 /** Application shell: header, project panel and the feature list or detail, routed by URL hash */
 export class AppRoot extends Component {
@@ -56,7 +55,7 @@ export class AppRoot extends Component {
         <span class="small muted">caniuse.com, filtered by your project's browser targets</span>
       </header>
       <div class="layout">
-        <aside><ciu-project-editor></ciu-project-editor><ciu-target-picker></ciu-target-picker><ciu-projects-io></ciu-projects-io></aside>
+        <aside><ciu-project-editor></ciu-project-editor><ciu-projects-io></ciu-projects-io></aside>
         <main><nav aria-label="Views"></nav><div id="view"></div></main>
       </div>
       <footer>

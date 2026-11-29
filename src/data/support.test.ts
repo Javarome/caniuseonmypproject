@@ -132,7 +132,7 @@ describe('search', () => {
 })
 
 describe('target picker', async () => {
-  const { picksFromTargets, queryFromPicks, isContinuous, isSingleVersion, PLATFORMS } = await import('./picker')
+  const { picksFromTargets, editQuery, isContinuous, isSingleVersion, PLATFORMS } = await import('./picker')
   it('reads the oldest targeted version of each browser from any query', () => {
     const { targets } = resolveQuery('defaults')
     const picks = picksFromTargets(db, targets)
@@ -140,9 +140,12 @@ describe('target picker', async () => {
     const chromeVersions = targets.filter(t => t.agent === 'chrome').map(t => Number(t.version))
     expect(Number(picks.get('chrome'))).toBe(Math.min(...chromeVersions))
   })
-  it('generates an explicit query that Browserslist resolves back to the same picks', () => {
-    const picks = new Map([['chrome', '109'], ['ios_saf', '15.2-15.3'], ['and_chr', '158'], ['op_mini', 'all']])
-    const query = queryFromPicks(db, picks)
+  it('builds a query that Browserslist resolves back to the same picks', () => {
+    let query = ''
+    query = editQuery(db, query, 'chrome', true, '109')
+    query = editQuery(db, query, 'ios_saf', true, '15.2-15.3')
+    query = editQuery(db, query, 'and_chr', true)
+    query = editQuery(db, query, 'op_mini', true)
     expect(query).toBe('chrome >= 109, ios_saf >= 15.2, last 1 and_chr version, op_mini all')
     const { targets, error } = resolveQuery(query)
     expect(error).toBeUndefined()
@@ -182,5 +185,32 @@ describe('OS selection', async () => {
   })
   it('only references known browsers', () => {
     expect(OPERATING_SYSTEMS.flatMap(o => o.agents).filter(a => !db.agents[a])).toEqual([])
+  })
+})
+
+describe('editQuery', async () => {
+  const { editQuery } = await import('./picker')
+  const versionsOf = (query: string, agent: string) => resolveQuery(query).targets.filter(t => t.agent === agent).map(t => t.version)
+  it('adds a browser without touching the rest of the query', () => {
+    expect(editQuery(db, 'defaults', 'ie', true, '10')).toBe('defaults, ie >= 10')
+  })
+  it('removes a browser', () => {
+    expect(editQuery(db, 'defaults', 'firefox', false)).toBe('defaults, not firefox > 0')
+    expect(editQuery(db, 'defaults', 'op_mini', false)).toBe('defaults, not op_mini all')
+  })
+  it('raises or lowers a minimum version', () => {
+    expect(editQuery(db, 'defaults', 'chrome', true, '120')).toBe('defaults, chrome >= 120, not chrome < 120')
+    expect(editQuery(db, 'defaults', 'chrome', true, '100')).toBe('defaults, chrome >= 100')
+    expect(Math.min(...versionsOf(editQuery(db, 'defaults', 'chrome', true, '120'), 'chrome').map(Number))).toBe(120)
+  })
+  it('rewrites previous clauses about the same browser', () => {
+    expect(editQuery(db, 'defaults, chrome >= 120, not chrome < 120', 'chrome', true, '130')).toBe('defaults, chrome >= 130, not chrome < 130')
+    expect(editQuery(db, 'defaults', 'chrome', true, '152')).toBe('defaults, not chrome < 152') // already all there
+    expect(editQuery(db, 'defaults, not firefox > 0', 'firefox', true)).toBe('defaults')
+    expect(editQuery(db, 'last 2 versions, iOS >= 26', 'ios_saf', true, '18.0')).toBe('last 2 versions, ios_saf >= 18.0')
+  })
+  it('fills an empty query', () => {
+    expect(editQuery(db, '', 'chrome', true, '120')).toBe('chrome >= 120')
+    expect(editQuery(db, '', 'and_chr', true)).toBe('last 1 and_chr version')
   })
 })
