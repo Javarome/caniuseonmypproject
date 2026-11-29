@@ -110,7 +110,8 @@ export class FeatureList extends Component {
         : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `${failing.length} not supported` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `${partial.length} partially supported` : ''}.`
     const problems = [...failing, ...partial]
       .map(s => {
-        const share = percent(s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage, s.targetedUsage)
+        const usage = s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage
+        const share = usage > 0 ? percent(usage, s.targetedUsage) : '~0%'
         return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
       })
       .join(' ')

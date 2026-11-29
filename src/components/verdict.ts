@@ -32,14 +32,17 @@ export function verdictBadge(verdict: Verdict, extra = ''): string {
  */
 export function supportBadge(s: FeatureSupport): string {
   const versions = (n: number) => `${n} version${n > 1 ? 's' : ''}`
+  // caniuse rounds marginal versions to no usage at all: "0%" would read as "not missing"
+  const shareOf = (usage: number) => (usage > 0 ? percent(usage, s.targetedUsage) : '~0%')
+  const unmeasured = (usage: number) => (usage > 0 ? '' : ' (no measured usage)')
   if (s.verdict === 'unsupported') {
-    const share = percent(s.unsupportedUsage, s.targetedUsage)
-    const title = `Not supported by ${versions(s.failing)} of the targets, used by ${share} of the targeted users`
+    const share = shareOf(s.unsupportedUsage)
+    const title = `Not supported by ${versions(s.failing)} of the targets, used by ${share} of the targeted users${unmeasured(s.unsupportedUsage)}`
     return `<span class="badge v-unsupported" title="${esc(title)}">${VERDICT_ICON.unsupported} Missing for ${esc(share)} <small>· ${esc(versions(s.failing))}</small></span>`
   }
   if (s.verdict === 'partial') {
-    const share = percent(s.partialUsage, s.targetedUsage)
-    const title = `Partial or prefixed support in ${versions(s.partialCount)} of the targets, used by ${share} of the targeted users`
+    const share = shareOf(s.partialUsage)
+    const title = `Partial or prefixed support in ${versions(s.partialCount)} of the targets, used by ${share} of the targeted users${unmeasured(s.partialUsage)}`
     return `<span class="badge v-partial" title="${esc(title)}">${VERDICT_ICON.partial} Partial for ${esc(share)} <small>· ${esc(versions(s.partialCount))}</small></span>`
   }
   return verdictBadge(s.verdict)
