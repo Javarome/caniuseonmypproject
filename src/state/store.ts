@@ -13,6 +13,8 @@ export interface UiState {
   verdict: VerdictFilter
   category: string
   onlyUsed: boolean
+  /** "relevance": search relevance (or name); "missing": increasing share of targeted users missing support */
+  sort: 'relevance' | 'missing'
   /** Feature id displayed in detail, from the URL hash */
   feature?: string
 }
@@ -58,7 +60,7 @@ export class Store extends EventTarget {
   db!: CaniuseDb
   projects: Project[] = []
   activeId?: string
-  ui: UiState = { search: '', verdict: 'all', category: '', onlyUsed: false }
+  ui: UiState = { search: '', verdict: 'all', category: '', onlyUsed: false, sort: 'relevance' }
 
   private resolution?: { query: string; result: Resolution }
   private supportCache = new Map<string, FeatureSupport>()

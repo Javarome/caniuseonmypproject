@@ -1,5 +1,5 @@
 import { searchFeatures } from '../data/search'
-import type { FeatureSupport, Verdict } from '../data/support'
+import { byMissingShare, type FeatureSupport, type Verdict } from '../data/support'
 import { formatVersions } from '../data/targets'
 import { store, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
@@ -62,7 +62,9 @@ export class FeatureList extends Component {
     const supports = ids.map(id => store.support(id))
     const counts = Object.fromEntries(VERDICTS.map(v => [v, 0])) as Record<Verdict, number>
     for (const s of supports) counts[s.verdict]++
-    const shown = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
+    const filtered = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
+    // Array.sort is stable: equal shares keep the relevance/name order
+    const shown = ui.sort === 'missing' ? [...filtered].sort(byMissingShare) : filtered
     const categories = [...new Set(Object.values(db.features).flatMap(f => f.categories))].sort()
     const usedSupports = [...used].map(id => store.support(id))
     const noTargets = !store.targets.targets.length
@@ -78,6 +80,10 @@ export class FeatureList extends Component {
               .map(v => `<button data-verdict="${v}" aria-pressed="${ui.verdict === v}" title="${VERDICT_LABEL[v]}">${VERDICT_ICON[v]} ${counts[v]}</button>`)
               .join('')}
           </div>
+          <select id="sort" aria-label="Sort">
+            <option value="relevance" ${ui.sort === 'relevance' ? 'selected' : ''}>${ui.search.trim() ? 'Best match' : 'By name'}</option>
+            <option value="missing" ${ui.sort === 'missing' ? 'selected' : ''} title="Gaps that concern the fewest targeted users first">Smallest gap first</option>
+          </select>
           <select id="category" aria-label="Category">
             <option value="">All categories</option>
             ${categories.map(c => `<option ${c === ui.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
@@ -152,6 +158,10 @@ export class FeatureList extends Component {
       store.setUi({ verdict: el.dataset.verdict as VerdictFilter })
     })
     this.on('change', '#category', (_e, el) => store.setUi({ category: (el as HTMLSelectElement).value }))
+    this.on('change', '#sort', (_e, el) => {
+      this.limit = PAGE
+      store.setUi({ sort: (el as HTMLSelectElement).value as 'relevance' | 'missing' })
+    })
     this.on('change', '#only-used', (_e, el) => store.setUi({ onlyUsed: (el as HTMLInputElement).checked }))
     this.on('click', '[data-star]', (_e, el) => store.toggleFeature(el.dataset.star!))
     this.on('click', '#edit-project', e => {

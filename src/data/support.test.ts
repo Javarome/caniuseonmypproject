@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { testDb } from '../test-db'
-import { featureSupport, parseFlags, rawFlagsAt, supportedSince } from './support'
+import { byMissingShare, featureSupport, parseFlags, rawFlagsAt, supportedSince, type FeatureSupport } from './support'
 import { extractQuery, formatVersions, groupTargets, resolveQuery } from './targets'
 import { searchFeatures } from './search'
 import type { CaniuseDb } from './types'
@@ -54,6 +54,27 @@ describe('featureSupport', () => {
   })
   it('computes since versions', () => {
     expect(supportedSince(db.agents.chrome!, db.features.flexbox!.stats.chrome)).toBe('29')
+  })
+})
+
+describe('byMissingShare', () => {
+  const s = (changes: Partial<FeatureSupport>): FeatureSupport => ({
+    id: 'x', verdict: 'unsupported', agents: [], targetedUsage: 80, supportedUsage: 0,
+    failing: 1, unsupportedUsage: 0, partialCount: 0, partialUsage: 0, ...changes,
+  })
+  it('puts the smallest gaps (as shown in badges) first and features without gaps last', () => {
+    const sorted = [
+      s({ id: 'ok', verdict: 'supported', failing: 0 }),
+      s({ id: 'big', unsupportedUsage: 40 }),
+      s({ id: 'small', unsupportedUsage: 1 }),
+      s({ id: 'partial', verdict: 'partial', failing: 0, partialCount: 2, partialUsage: 10 }),
+      s({ id: 'unmeasured', unsupportedUsage: 0, failing: 3 }),
+    ].sort(byMissingShare)
+    expect(sorted.map(x => x.id)).toEqual(['unmeasured', 'small', 'partial', 'big', 'ok'])
+  })
+  it('breaks ties by number of versions concerned', () => {
+    const sorted = [s({ id: 'three', failing: 3 }), s({ id: 'one', failing: 1 })].sort(byMissingShare)
+    expect(sorted.map(x => x.id)).toEqual(['one', 'three'])
   })
 })
 

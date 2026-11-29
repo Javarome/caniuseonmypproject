@@ -175,3 +175,27 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     partialUsage,
   }
 }
+
+/** Share (0–1) of the targeted users without full support of a feature */
+function share(usage: number, s: FeatureSupport): number {
+  return s.targetedUsage ? usage / s.targetedUsage : 0
+}
+
+/** The gap shown for a feature: users missing support if any, else users with partial support */
+function gapOf(s: FeatureSupport): { share: number; versions: number } | undefined {
+  if (s.verdict === 'unsupported') return { share: share(s.unsupportedUsage, s), versions: s.failing }
+  if (s.verdict === 'partial') return { share: share(s.partialUsage, s), versions: s.partialCount }
+  return undefined
+}
+
+/**
+ * Orders features by increasing gap (the share shown in their badge), to show the gaps that are the
+ * least effort to close first; ties are broken by number of versions concerned. Features without any
+ * gap come last.
+ */
+export function byMissingShare(a: FeatureSupport, b: FeatureSupport): number {
+  const x = gapOf(a)
+  const y = gapOf(b)
+  if (!x || !y) return x ? -1 : y ? 1 : 0
+  return x.share - y.share || x.versions - y.versions
+}
