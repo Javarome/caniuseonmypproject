@@ -5,7 +5,8 @@ import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
 import { detectTooling, isScannable, Scanner, stripComments } from './scan'
 import { codeFirst, excludeFilter, excludePackageFilter, largestGroups } from './filter'
-import { parseGitHubUrl, runAudit } from './sources'
+import { parseGitHubUrl, runAudit, selectFiles } from './sources'
+import { folderSource } from './folder'
 import { rulesFromDb } from './bcd-rules'
 
 const db: CaniuseDb = testDb()
@@ -189,6 +190,46 @@ describe('file filter', () => {
     const source = { label: 'x', files: Object.keys(files).map(path => ({ path, size: 9 })), read: async (p: string) => files[p]! }
     expect(await runAudit(source, () => {}, [], { exclude: '*.html' })).toMatchObject({ filesScanned: 1, excluded: 1, skipped: 0 })
     expect(await runAudit(source, () => {})).toMatchObject({ filesScanned: 2, excluded: 0 })
+  })
+})
+
+describe('files to scan', () => {
+  type Tree = { [name: string]: string | Tree }
+  const opened: string[] = []
+  const folder = (name: string, tree: Tree): FileSystemDirectoryHandle =>
+    ({
+      kind: 'directory',
+      name,
+      async *values() {
+        opened.push(name)
+        for (const [n, c] of Object.entries(tree)) yield typeof c === 'string' ? { kind: 'file', name: n, getFile: async () => new File([c], n) } : folder(n, c)
+      },
+      async getDirectoryHandle(n: string) {
+        if (typeof tree[n] !== 'object') throw new Error('NotFoundError')
+        return folder(n, tree[n] as Tree)
+      },
+    }) as unknown as FileSystemDirectoryHandle
+  const tree: Tree = {
+    'package.json': '{"dependencies":{"lib":"1"}}',
+    'README.md': '',
+    'index.html': '<dialog></dialog>',
+    src: { 'a.js': "import 'lib'" },
+    node_modules: { lib: { 'package.json': '{"name":"lib","version":"1.0.0","main":"i.js"}', 'i.js': 'fetch(u)' }, unused: { 'package.json': '{}' } },
+  }
+
+  it('lists a folder without opening node_modules', async () => {
+    opened.length = 0
+    const source = await folderSource(folder('app', tree))
+    expect(source.files.map(f => f.path)).toEqual(['index.html', 'package.json', 'src/a.js'])
+    expect(opened).toEqual(['app', 'src'])
+    expect(selectFiles(source, '*.html')).toMatchObject({ files: [{ path: 'src/a.js' }], excluded: 1, skipped: 0 })
+  })
+  it('opens only the packages imported', async () => {
+    const source = await folderSource(folder('app', tree))
+    opened.length = 0
+    const result = await runAudit(source, () => {}, [], { dependencies: true })
+    expect(result.dependencies?.packages.map(p => p.name)).toEqual(['lib'])
+    expect(opened).toEqual(['lib'])
   })
 })
 

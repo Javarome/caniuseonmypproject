@@ -17,6 +17,8 @@ export interface AuditSource {
   files: { path: string; size: number }[]
   read(path: string): Promise<string>
   truncated?: boolean
+  /** Files (and sizes) of a package installed in a folder, when they are not among the files above */
+  packageFiles?(path: string): Promise<Map<string, number> | undefined>
 }
 
 export interface Progress {
@@ -129,6 +131,31 @@ async function ownManifests(source: AuditSource): Promise<OwnManifest[]> {
   return manifests.flat()
 }
 
+export interface Selection {
+  /** Files to scan */
+  files: { path: string; size: number }[]
+  /** Number of files over the limit */
+  skipped: number
+  /** Number of files left out by the project's patterns */
+  excluded: number
+  /** What to exclude first to scan less */
+  largest: FileGroup[]
+}
+
+/** Chooses the project's files to scan, without reading them */
+export function selectFiles(source: AuditSource, exclude?: string): Selection {
+  const isExcluded = excludeFilter(exclude)
+  const scannable = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
+  const candidates = codeFirst(scannable.filter(f => !isExcluded(f.path)))
+  const files = candidates.slice(0, MAX_FILES)
+  return {
+    files,
+    skipped: candidates.length - files.length,
+    excluded: scannable.length - candidates.length,
+    largest: largestGroups(candidates.map(f => f.path)),
+  }
+}
+
 export interface AuditOptions {
   /** Also audit the code of the runtime dependencies */
   dependencies?: boolean
@@ -167,11 +194,7 @@ export async function runAudit(
     }
   }
 
-  const isExcluded = excludeFilter(options.exclude)
-  const scannable = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
-  const candidates = codeFirst(scannable.filter(f => !isExcluded(f.path)))
-  const selected = candidates.slice(0, MAX_FILES)
-  const skipped = candidates.length - selected.length
+  const { files: selected, skipped, excluded, largest } = selectFiles(source, options.exclude)
   const rules = new CompiledRules(extraRules)
   const scanner = new Scanner(rules)
   const imports: OwnImport[] = []
@@ -206,9 +229,19 @@ export async function runAudit(
     declaredQueryFile,
     tooling: detectTooling(pkg),
     skipped,
-    excluded: scannable.length - candidates.length,
-    largest: skipped ? largestGroups(candidates.map(f => f.path)) : undefined,
+    excluded,
+    largest: skipped ? largest : undefined,
   }
+}
+
+/** Finds the installed packages among the listed files */
+function listedPackages(source: AuditSource) {
+  const installed = source.files.filter(f => /(^|\/)node_modules\//.test(f.path))
+  const paths = new Set(installed.map(f => f.path))
+  return async (path: string) =>
+    paths.has(`${path}/package.json`)
+      ? new Map(installed.filter(f => f.path.startsWith(`${path}/`)).map(f => [f.path.slice(path.length + 1), f.size]))
+      : undefined
 }
 
 async function scanDependencies(source: AuditSource, onProgress: (p: Progress) => void, rules: CompiledRules, dependencyNames: string[], imports: OwnImport[], exclude?: string) {
@@ -222,7 +255,7 @@ async function scanDependencies(source: AuditSource, onProgress: (p: Progress) =
     lockfile: lockPath && lockContent ? parseLockfile(lockPath, lockContent) : undefined,
     cache: await browserCache(),
     npmrc: await read(rootConfig(source.files, '.npmrc')),
-    localFiles: new Map(source.files.filter(f => /(^|\/)node_modules\//.test(f.path)).map(f => [f.path, f.size])),
+    packageFiles: source.packageFiles ? path => source.packageFiles!(path) : listedPackages(source),
     readLocal: path => source.read(path),
     rules,
     dependencyNames,

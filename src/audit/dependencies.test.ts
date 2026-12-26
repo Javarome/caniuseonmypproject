@@ -28,7 +28,7 @@ const audit = (code: string, own: Manifest, packages: Registry, extra: Partial<D
   auditDependencies({
     imports: parseModule(code, 'js').imports.map(i => ({ ...i, file: 'src/a.js' })),
     manifests: [{ dir: '', manifest: own }],
-    localFiles: new Map(),
+    packageFiles: async () => undefined,
     readLocal: async () => '',
     rules,
     dependencyNames: [],

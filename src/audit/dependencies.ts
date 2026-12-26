@@ -63,8 +63,8 @@ export interface DependenciesInput {
   imports: OwnImport[]
   manifests: OwnManifest[]
   lockfile?: Lockfile
-  /** Files of the project's node_modules, with their size */
-  localFiles: Map<string, number>
+  /** Files (and sizes) of a package installed at a path such as "node_modules/x" */
+  packageFiles(path: string): Promise<Map<string, number> | undefined>
   readLocal(path: string): Promise<string>
   /** Content of .npmrc, telling which packages come from a private registry */
   npmrc?: string
@@ -217,8 +217,10 @@ class Walker {
       return undefined
     }
     if (from.path !== undefined) {
-      const path = installPaths(from.path, name).find(p => this.input.localFiles.has(`${p}/package.json`))
-      if (path) return this.once(path, () => this.installLocal(name, path))
+      for (const path of installPaths(from.path, name)) {
+        const pkg = await this.once(path, () => this.installLocal(name, path))
+        if (pkg) return pkg
+      }
     }
     const locked = this.input.lockfile?.find(name, range, from)
     if (this.isPrivate(name) || (locked && !locked.isPublic)) return fail('from a private registry')
@@ -241,10 +243,10 @@ class Walker {
     return pkg
   }
 
-  private async installLocal(name: string, path: string): Promise<Installed> {
+  private async installLocal(name: string, path: string): Promise<Installed | undefined> {
+    const files = await this.input.packageFiles(path)
+    if (!files) return undefined
     const manifest = JSON.parse(await this.input.readLocal(`${path}/package.json`)) as Manifest
-    const files = new Map<string, number>()
-    for (const [p, size] of this.input.localFiles) if (p.startsWith(`${path}/`)) files.set(p.slice(path.length + 1), size)
     const version = manifest.version ?? '0.0.0'
     const realName = manifest.name ?? name
     return { id: `${realName}@${version}`, name: realName, version, manifest, files, path, read: file => this.input.readLocal(`${path}/${file}`) }

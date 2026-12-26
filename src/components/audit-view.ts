@@ -1,7 +1,10 @@
 import { rulesFromDb } from '../audit/bcd-rules'
 import type { Finding, Occurrence } from '../audit/scan'
 import { computeReality, compareTargets } from '../audit/reality'
-import { gitHubSource, localSource, parseGitHubUrl, runAudit, type AuditSource, type Progress } from '../audit/sources'
+import { excludePackageFilter } from '../audit/filter'
+import { folderSource } from '../audit/folder'
+import { extensionOf } from '../audit/scan'
+import { gitHubSource, localSource, parseGitHubUrl, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
 import type { AuditRecord, Target } from '../data/types'
 import { store } from '../state/store'
@@ -17,6 +20,9 @@ interface Warning {
   severity: Severity
   html: string
 }
+
+/** Files listed in the preview */
+const MAX_LISTED = 500
 
 const SEVERITY_ICON: Record<Severity, string> = { error: '✗', warn: '!', info: 'i', ok: '✓' }
 
@@ -35,6 +41,9 @@ export class AuditView extends Component {
     legend { float: left; padding: 0; font-size: 0.85rem; font-weight: 600; }
     #exclude { width: 100%; box-sizing: border-box; margin: 0.5rem 0 0.35rem; font-family: var(--mono); font-size: 0.85rem; resize: vertical; }
     .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .preview { border: 1px solid var(--accent); border-radius: 6px; padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.9rem; }
+    .preview ul { margin: 0.4rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; font-family: var(--mono); font-size: 0.78rem; overflow-wrap: anywhere; }
+    .preview .suggestions button { font-size: 0.8rem; }
     .progress { font-size: 0.85rem; color: var(--muted); }
     progress { width: 100%; accent-color: var(--accent); }
     .head { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; align-items: baseline; }
@@ -86,6 +95,10 @@ export class AuditView extends Component {
   /** Repository being typed */
   private sourceDraft?: { project: string; text: string }
 
+  /** Files listed, waiting for a go-ahead before being scanned */
+  private pending?: { project: string; source: AuditSource }
+  private filesOpen = false
+
   private get exclude(): string {
     const { id, exclude } = store.project
     return this.excludeDraft?.project === id ? this.excludeDraft.text : exclude ?? ''
@@ -104,13 +117,18 @@ export class AuditView extends Component {
         </p>
         <form id="gh">
           <input type="text" id="repo" placeholder="https://github.com/owner/repo (public)" value="${esc(ghSource)}" autocomplete="off" aria-label="GitHub repository URL" ${this.running ? 'disabled' : ''}>
-          <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit</button>
+          <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit…</button>
         </form>
         <div class="row small muted">
-          or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Scan a local folder</button>
+          or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Audit a local folder…</button>
           <input type="file" id="folder" webkitdirectory multiple hidden>
           ${audit ? `<button id="clear-audit" class="danger" ${this.running ? 'disabled' : ''}>${icon('trash')} Remove audit</button>` : ''}
         </div>
+        ${
+          window.showDirectoryPicker
+            ? ''
+            : '<p class="small muted">For a local folder, this browser first asks to confirm the number of files of the whole folder, whatever is excluded below. Nothing is uploaded, and you can then review what will be scanned.</p>'
+        }
         <fieldset>
           <legend>Options for both GitHub and local audits</legend>
           <label class="toggle">
@@ -120,15 +138,68 @@ export class AuditView extends Component {
           <details id="exclude-details" ${this.exclude.trim() || this.excludeOpen ? 'open' : ''}>
             <summary>Exclude files from the scan</summary>
             <textarea id="exclude" rows="3" spellcheck="false" aria-label="Files to exclude, one pattern by line" aria-describedby="exclude-help" placeholder="*.html&#10;/archives/&#10;!/index.html" ${this.running ? 'disabled' : ''}>${esc(this.exclude)}</textarea>
-            <p class="small muted" id="exclude-help">One pattern by line, as in <code>.gitignore</code>: <code>*.html</code>, <code>/archives/</code>, and <code>!/index.html</code> to keep a file anyway. Everything is scanned by default, except tests, build output and configuration files. Use <code>node_modules/name/</code> to leave out a dependency.</p>
+            <p class="small muted" id="exclude-help">One pattern by line, as in <code>.gitignore</code>: <code>*.html</code>, <code>/archives/</code>, and <code>!/index.html</code> to keep a file anyway. Everything is scanned by default, except tests, build output and configuration files. Use <code>node_modules/name/</code> to leave out a dependency, but do not exclude the whole <code>node_modules</code>: it is never scanned as your own code, and all the dependencies would be left out.</p>
           </details>
         </fieldset>
+        <div id="preview" role="region" aria-label="Files to scan">${this.renderPreview()}</div>
         <div class="progress" aria-live="polite">${this.renderProgress()}</div>
         ${this.error ? `<p class="error" role="alert">${esc(this.error)}</p>` : ''}
       </section>
       ${this.renderReport()}
       ${this.renderInventory()}
     `
+  }
+
+  /** What is about to be scanned, to accept or not */
+  private renderPreview(): string {
+    if (this.running || this.pending?.project !== store.project.id) return ''
+    const { source } = this.pending
+    const { files, skipped, excluded, largest } = selectFiles(source, this.exclude)
+    const count = (n: number, what = 'file') => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
+    const types = new Map<string, number>()
+    for (const f of files) types.set(extensionOf(f.path), (types.get(extensionOf(f.path)) ?? 0) + 1)
+    const size = files.reduce((sum, f) => sum + f.size, 0)
+    const noDependency = excludePackageFilter(this.exclude)('any-package')
+    const total = files.length + skipped
+    // Only worth it for large audits, and a pattern matching everything would leave nothing to scan
+    const suggestions = total > 100 ? largest.filter(g => g.count < total) : []
+    return `<div class="preview">
+      <div><strong>${count(files.length)} to scan</strong> in ${esc(source.label)}${
+        files.length
+          ? ` (${size < 1e6 ? `${Math.ceil(size / 1000)} kB` : `${(size / 1e6).toFixed(1)} MB`}): ${[...types].sort((a, b) => b[1] - a[1]).map(([type, n]) => `${n.toLocaleString()} ${esc(type)}`).join(', ')}`
+          : ''
+      }</div>
+      ${excluded ? `<div class="muted">${count(excluded)} excluded by your patterns.</div>` : ''}
+      ${skipped ? `<div class="error">${count(skipped)} over the limit will not be scanned: exclude some for a complete result.</div>` : ''}
+      ${source.truncated ? '<div class="error">The repository is too large for the GitHub API listing: some files are missing.</div>' : ''}
+      ${files.length ? '' : `<div class="error">${excluded ? 'All the source files are excluded from the scan.' : 'No CSS, JavaScript/TypeScript or HTML source file found.'}</div>`}
+      <div class="muted">${
+        !files.length
+          ? ''
+          : !this.includeDependencies
+          ? 'Dependencies will not be audited.'
+          : noDependency
+            ? 'Your patterns exclude <code>node_modules</code>: no dependency will be audited.'
+            : 'The code these files import from dependencies will be scanned too; how much is only known while scanning.'
+      }</div>
+      ${suggestions.length ? `<div class="row suggestions"><span class="muted">Exclude</span>${suggestions.map(g => `<button data-exclude="${esc(g.pattern)}">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
+      ${
+        files.length
+          ? `<details id="files-details" ${this.filesOpen ? 'open' : ''}><summary>Show the files</summary><ul>${files
+              .slice(0, MAX_LISTED)
+              .map(f => `<li>${esc(f.path)}</li>`)
+              .join('')}${files.length > MAX_LISTED ? `<li class="muted">… and ${count(files.length - MAX_LISTED, 'other')}</li>` : ''}</ul></details>`
+          : ''
+      }
+      <div class="row">
+        <button class="primary" id="start-audit" ${files.length ? '' : 'disabled'}>${icon('search')} Scan ${count(files.length)}</button>
+        <button id="cancel-audit">Cancel</button>
+      </div>
+    </div>`
+  }
+
+  private updatePreview() {
+    this.$('#preview').innerHTML = this.renderPreview()
   }
 
   private renderProgress(): string {
@@ -459,16 +530,56 @@ export class AuditView extends Component {
     `
   }
 
-  private async audit(load: () => Promise<AuditSource>) {
-    const exclude = this.exclude.trim()
-    if (exclude !== (store.project.exclude ?? '')) store.update({ exclude: exclude || undefined })
-    this.excludeDraft = undefined
+  /** Lists the files, then lets the user review them before the audit */
+  private async prepare(load: () => Promise<AuditSource>) {
+    const project = store.project.id
+    this.pending = undefined
     this.running = true
     this.error = ''
     this.progress = { phase: 'Listing files' }
     this.renderKeepingFocus()
     try {
-      const source = await load()
+      this.pending = { project, source: await load() }
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e)
+    } finally {
+      this.running = false
+      this.renderKeepingFocus()
+      const start = this.root.querySelector<HTMLElement>('#start-audit:enabled')
+      start?.focus({ preventScroll: true })
+      start?.closest('.preview')?.scrollIntoView({ block: 'nearest' })
+    }
+  }
+
+  private async pickFolder() {
+    if (!window.showDirectoryPicker) return this.$<HTMLInputElement>('#folder').click()
+    let folder: FileSystemDirectoryHandle
+    try {
+      folder = await window.showDirectoryPicker({ id: 'audit', mode: 'read' })
+    } catch (e) {
+      // Nothing picked
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      this.error = e instanceof Error ? e.message : String(e)
+      return this.renderKeepingFocus()
+    }
+    await this.prepare(() =>
+      folderSource(folder, files => {
+        this.progress = { phase: `Listing files: ${files.toLocaleString()}` }
+        this.updateProgress()
+      }),
+    )
+  }
+
+  private async audit(source: AuditSource) {
+    this.pending = undefined
+    const exclude = this.exclude.trim()
+    if (exclude !== (store.project.exclude ?? '')) store.update({ exclude: exclude || undefined })
+    this.excludeDraft = undefined
+    this.running = true
+    this.error = ''
+    this.progress = { phase: 'Reading project configuration' }
+    this.renderKeepingFocus()
+    try {
       const result = await runAudit(
         source,
         p => {
@@ -509,12 +620,23 @@ export class AuditView extends Component {
     this.on('submit', '#gh', e => {
       e.preventDefault()
       const url = this.$<HTMLInputElement>('#repo').value
-      this.audit(() => gitHubSource(url))
+      this.prepare(() => gitHubSource(url))
     })
-    this.on('click', '#pick-folder', () => this.$<HTMLInputElement>('#folder').click())
+    this.on('click', '#pick-folder', () => this.pickFolder())
     this.on('change', '#folder', (_e, el) => {
       const files = (el as HTMLInputElement).files
-      if (files?.length) this.audit(async () => localSource(files))
+      if (files?.length) this.prepare(async () => localSource(files))
+    })
+    this.on('click', '#start-audit', () => {
+      if (this.pending?.project === store.project.id) this.audit(this.pending.source)
+    })
+    this.on('click', '#cancel-audit', () => {
+      this.pending = undefined
+      this.updatePreview()
+      this.$('#pick-folder').focus()
+    })
+    this.on('click', '#files-details summary', () => {
+      this.filesOpen = !this.$<HTMLDetailsElement>('#files-details').open
     })
     this.on('click', '#clear-audit', () => {
       if (confirm('Remove the audit results? Features added manually are kept.')) store.setAudit(undefined)
@@ -526,6 +648,7 @@ export class AuditView extends Component {
     })
     this.on('input', '#exclude', (_e, el) => {
       this.excludeDraft = { project: store.project.id, text: (el as HTMLTextAreaElement).value }
+      this.updatePreview()
     })
     this.on('click', '#exclude-details summary', () => {
       this.excludeOpen = !this.$<HTMLDetailsElement>('#exclude-details').open
@@ -533,10 +656,11 @@ export class AuditView extends Component {
     this.on('click', '[data-exclude]', (_e, el) => {
       this.excludeDraft = { project: store.project.id, text: [this.exclude.trim(), el.dataset.exclude].filter(Boolean).join('\n') }
       this.renderKeepingFocus()
-      this.$('#exclude').scrollIntoView({ block: 'center' })
+      this.$(el.closest('#preview') ? '#preview' : '#exclude').scrollIntoView({ block: 'nearest' })
     })
     this.on('change', '#include-deps', (_e, el) => {
       this.includeDependencies = (el as HTMLInputElement).checked
+      this.updatePreview()
     })
     this.on('change', '#include-syntax', (_e, el) => {
       this.includeSyntax = (el as HTMLInputElement).checked
