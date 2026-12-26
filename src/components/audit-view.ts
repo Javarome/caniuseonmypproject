@@ -1,8 +1,9 @@
 import { rulesFromDb } from '../audit/bcd-rules'
+import type { Finding, Occurrence } from '../audit/scan'
 import { computeReality, compareTargets } from '../audit/reality'
 import { gitHubSource, localSource, parseGitHubUrl, runAudit, type AuditSource, type Progress } from '../audit/sources'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
-import type { Target } from '../data/types'
+import type { AuditRecord, Target } from '../data/types'
 import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
@@ -62,7 +63,7 @@ export class AuditView extends Component {
     td.actions { text-align: right; white-space: nowrap; }
     td.actions button { font-size: 0.8rem; padding: 0.2em 0.55em; }
     .occ { font-size: 0.78rem; overflow-wrap: anywhere; }
-    .toggle { display: inline-flex; gap: 0.4em; align-items: center; font-size: 0.85rem; cursor: pointer; }
+    .toggle { display: inline-flex; gap: 0.4em; align-items: baseline; font-size: 0.85rem; font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
     details summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; }
     @media (max-width: 640px) { .hide-sm { display: none; } }
   `
@@ -74,6 +75,7 @@ export class AuditView extends Component {
   private error = ''
   /** Count JS syntax features in the reality check (undefined: automatic) */
   private includeSyntax?: boolean
+  private includeDependencies = true
 
   protected render() {
     const project = store.project
@@ -90,6 +92,10 @@ export class AuditView extends Component {
           <input type="text" id="repo" placeholder="https://github.com/owner/repo (public)" value="${esc(ghSource)}" autocomplete="off" aria-label="GitHub repository URL" ${this.running ? 'disabled' : ''}>
           <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit</button>
         </form>
+        <label class="toggle">
+          <input type="checkbox" id="include-deps" ${this.includeDependencies ? 'checked' : ''} ${this.running ? 'disabled' : ''}>
+          <span>Audit runtime dependencies too <span class="muted">— the packages your code imports; those not found in a local <code>node_modules</code> are downloaded from jsDelivr, which sees their names</span></span>
+        </label>
         <div class="row small muted">
           or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Scan a local folder</button>
           <input type="file" id="folder" webkitdirectory multiple hidden>
@@ -121,9 +127,10 @@ export class AuditView extends Component {
     const audit = store.project.audit
     const inventory = store.inventory()
     const transpiled = !!audit?.tooling.transpilers.length
-    const include = this.includeSyntax ?? !transpiled
-    if (include || !audit) return { ids: inventory, syntaxSkipped: [] }
-    const syntax = new Set(audit.findings.filter(f => f.kind === 'syntax').map(f => f.feature))
+    if (!audit || (this.includeSyntax ?? !transpiled)) return { ids: inventory, syntaxSkipped: [] }
+    // Most bundlers leave the syntax of dependencies as published
+    const inDependencies = (f: Finding) => !!f.packages && !audit.tooling.dependencyTranspilers?.length
+    const syntax = new Set(audit.findings.filter(f => f.kind === 'syntax' && (this.includeSyntax === false || !inDependencies(f))).map(f => f.feature))
     // A feature also added manually is always checked
     const skipped = inventory.filter(id => syntax.has(id) && store.origin(id) === 'audit')
     return { ids: inventory.filter(id => !skipped.includes(id)), syntaxSkipped: skipped }
@@ -151,7 +158,7 @@ export class AuditView extends Component {
       <section class="card">
         <div class="head">
           <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : 'Inventory check'}</h3>
-          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files · ${audit.findings.length} features detected</span>` : ''}
+          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected</span>` : ''}
         </div>
         <ul class="warnings">${warnings.map(w => `<li class="w-${w.severity}"><span class="sev" aria-hidden="true">${SEVERITY_ICON[w.severity]}</span><div>${w.html}</div></li>`).join('')}</ul>
       </section>
@@ -205,6 +212,7 @@ export class AuditView extends Component {
             .join('')}</tbody>
         </table>
       </section>
+      ${this.renderDependencies(ids)}
     `
   }
 
@@ -285,6 +293,7 @@ export class AuditView extends Component {
         html: `${syntaxSkipped.length} JavaScript syntax feature${syntaxSkipped.length > 1 ? 's are' : ' is'} not counted since ${esc(audit!.tooling.transpilers.join(', '))} can transpile ${syntaxSkipped.length > 1 ? 'them' : 'it'} for the targets: ${syntaxSkipped.map(title).join(', ')}.`,
       })
     }
+    if (audit) list.push(...this.dependencyWarnings(audit))
     if (audit?.skipped || audit?.truncated) {
       list.push({ severity: 'info', html: `The audit is partial: ${audit.truncated ? 'the repository is too large for the GitHub API listing' : `${audit.skipped} files were not scanned (limit reached)`}. Audit a sub-folder for a complete result.` })
     }
@@ -298,6 +307,71 @@ export class AuditView extends Component {
     return list
   }
 
+  private dependencyWarnings({ dependencies, tooling, findings }: AuditRecord): Warning[] {
+    if (!dependencies) {
+      return [{ severity: 'info', html: 'The runtime dependencies were not audited: the code they ship may need more features. Run the audit again with dependencies for a complete result.' }]
+    }
+    const list: Warning[] = []
+    const { unresolved, notImported, lockfile, packages, truncated } = dependencies
+    if (unresolved.length || truncated) {
+      list.push({
+        severity: 'warn',
+        html: `${unresolved.length ? `${unresolved.length} imported package${unresolved.length > 1 ? 's' : ''} could not be fully audited: ${unresolved.map(u => `<code>${esc(u.name)}</code> (${esc(u.reason)})`).join(', ')}. Scan a local folder with its <code>node_modules</code> to include ${unresolved.length > 1 ? 'them' : 'it'}.` : ''}${truncated ? ' The dependencies have too many files: some were not scanned.' : ''}`,
+      })
+    }
+    if (packages.length && !lockfile) {
+      list.push({ severity: 'info', html: 'No npm, pnpm or Yarn lockfile found: unless installed in <code>node_modules</code>, dependencies were audited in the latest version allowed by <code>package.json</code>.' })
+    }
+    if (notImported.length) {
+      list.push({ severity: 'info', html: `Declared as runtime dependencies but not imported by the scanned sources, hence not audited: ${notImported.map(n => `<code>${esc(n)}</code>`).join(', ')}.` })
+    }
+    if (tooling.transpilers.length && !tooling.dependencyTranspilers?.length && this.includeSyntax === undefined && findings.some(f => f.kind === 'syntax' && f.packages)) {
+      list.push({ severity: 'info', html: `JavaScript syntax used by dependencies is counted, since ${esc(tooling.transpilers.join(', '))} usually leave${tooling.transpilers.length > 1 ? '' : 's'} their code as published.` })
+    }
+    return list
+  }
+
+  private renderDependencies(ids: string[]): string {
+    const audit = store.project.audit
+    const packages = audit?.dependencies?.packages
+    if (!audit || !packages?.length) return ''
+    const checked = new Set(ids)
+    const rows = packages.map(p => {
+      const id = `${p.name}@${p.version}`
+      const features = audit.findings.filter(f => f.packages?.includes(id) && checked.has(f.feature)).map(f => f.feature)
+      const gaps = features.filter(f => ['unsupported', 'partial'].includes(store.support(f).verdict))
+      const blocking = gaps.filter(f => store.support(f).verdict === 'unsupported' && !store.mitigations(f).length)
+      return { p, id, features, gaps, blocking }
+    })
+    rows.sort((a, b) => b.blocking.length - a.blocking.length || b.gaps.length - a.gaps.length || a.id.localeCompare(b.id))
+    const chip = (id: string) => {
+      const handled = store.mitigations(id).length > 0
+      const level = handled ? 'mitigated' : store.support(id).verdict === 'unsupported' ? 'l-n' : 'l-a'
+      return `<a class="chip ${level}" href="#/feature/${esc(id)}">${handled ? '✓ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
+    }
+    const table = (list: typeof rows) => `<table>
+      <thead><tr><th>Package</th><th class="hide-sm">Files</th><th class="hide-sm">Features</th><th>Gaps in targeted versions</th></tr></thead>
+      <tbody>${list
+        .map(
+          ({ p, id, features, gaps }) => `<tr>
+          <td><a href="https://www.npmjs.com/package/${esc(p.name)}/v/${esc(p.version)}" target="_blank" rel="noopener">${esc(id)}</a>${p.direct ? '' : ' <span class="tag" title="Imported by another dependency">transitive</span>'}</td>
+          <td class="hide-sm">${p.files}</td>
+          <td class="hide-sm">${features.length}</td>
+          <td>${gaps.length ? `<div class="chips">${gaps.map(chip).join('')}</div>` : '<span class="chip l-y">✓ none</span>'}</td>
+        </tr>`,
+        )
+        .join('')}</tbody></table>`
+    const withGaps = rows.filter(r => r.gaps.length)
+    const others = rows.filter(r => !r.gaps.length)
+    return `
+      <section class="card">
+        <h3>Runtime dependencies (${packages.length})</h3>
+        <p class="small muted">Packages reached from the imports of the code, counting only the files a browser bundle would include.</p>
+        ${withGaps.length ? table(withGaps) : ''}
+        ${others.length ? `<details ${withGaps.length ? '' : 'open'}><summary>${others.length} package${others.length > 1 ? 's' : ''} without gaps</summary>${table(others)}</details>` : ''}
+      </section>`
+  }
+
   private renderInventory(): string {
     const project = store.project
     const inventory = store.inventory()
@@ -307,10 +381,11 @@ export class AuditView extends Component {
     const rows = inventory
       .map(id => ({ id, s: store.support(id), f: findings.get(id), origin: store.origin(id)! }))
       .sort((a, b) => ['unsupported', 'partial', 'unknown', 'supported'].indexOf(a.s.verdict) - ['unsupported', 'partial', 'unknown', 'supported'].indexOf(b.s.verdict) || title(a.id).localeCompare(title(b.id)))
-    const link = (file: string, line: number) => {
+    const link = ({ file, line, package: pkg, url }: Occurrence) => {
       const loc = `${file}:${line}`
       const base = project.audit?.blobUrl
-      return base ? `<a href="${esc(`${base}${file}#L${line}`)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`
+      const href = pkg ? url : base && `${base}${file}#L${line}`
+      return href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`
     }
     return `
       <section class="card">
@@ -327,13 +402,14 @@ export class AuditView extends Component {
               ({ id, s, f, origin }) => `<tr>
               <td><a href="#/feature/${esc(id)}">${esc(title(id))}</a>
                 ${origin !== 'manual' ? `<span class="tag audit" title="Detected by the audit">audit${f?.kind === 'syntax' ? ' · syntax' : ''}</span>` : ''}
+                ${origin !== 'manual' && f?.packages ? `<span class="tag" title="${f.onlyInPackages ? 'Only used by' : 'Also used by'} ${esc(f.packages.join(', '))}">${f.onlyInPackages ? 'dependency' : '+ dependency'}</span>` : ''}
                 ${origin !== 'audit' ? '<span class="tag" title="Added manually">manual</span>' : ''}
                 ${store
                   .mitigations(id)
                   .map(m => `<span class="tag mitigation" title="${esc(describeMitigations([m]))}">${esc(MITIGATION_LABEL[m.type])}</span>`)
                   .join(' ')}</td>
               <td>${supportBadge(s)}</td>
-              <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!.file, f.occurrences[0]!.line)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
+              <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
               <td class="actions">${
                 s.verdict !== 'supported' || (project.fallbacks ?? []).includes(id)
                   ? `<button data-fallback="${esc(id)}" aria-pressed="${(project.fallbacks ?? []).includes(id)}" title="The code has a fallback for browsers without this feature (progressive enhancement)">${icon('shield')} Fallback</button>`
@@ -349,7 +425,7 @@ export class AuditView extends Component {
           ignored.length
             ? `<details><summary>${ignored.length} dismissed feature${ignored.length > 1 ? 's' : ''}</summary>
             <table><tbody>${ignored
-              .map(id => `<tr><td><a href="#/feature/${esc(id)}">${esc(title(id))}</a></td><td class="occ hide-sm">${link(findings.get(id)!.occurrences[0]!.file, findings.get(id)!.occurrences[0]!.line)}</td><td class="actions"><button data-toggle="${esc(id)}">${icon('undo')} Restore</button></td></tr>`)
+              .map(id => `<tr><td><a href="#/feature/${esc(id)}">${esc(title(id))}</a></td><td class="occ hide-sm">${link(findings.get(id)!.occurrences[0]!)}</td><td class="actions"><button data-toggle="${esc(id)}">${icon('undo')} Restore</button></td></tr>`)
               .join('')}</tbody></table></details>`
             : ''
         }
@@ -371,6 +447,7 @@ export class AuditView extends Component {
           this.updateProgress()
         },
         rulesFromDb(store.db),
+        { dependencies: this.includeDependencies },
       )
       this.includeSyntax = undefined
       store.setAudit({
@@ -383,8 +460,9 @@ export class AuditView extends Component {
         declaredQuery: result.declaredQuery,
         declaredQueryFile: result.declaredQueryFile,
         tooling: result.tooling,
+        dependencies: result.dependencies,
         // Keep the stored audit small
-        findings: result.findings.map(f => ({ ...f, occurrences: f.occurrences.slice(0, 3) })),
+        findings: result.findings.map(f => ({ ...f, occurrences: [...f.occurrences.filter(o => !o.package).slice(0, 3), ...f.occurrences.filter(o => o.package).slice(0, 5)] })),
       })
       if (!result.filesScanned) this.error = 'No CSS, JavaScript/TypeScript or HTML source file found.'
     } catch (e) {
@@ -411,6 +489,9 @@ export class AuditView extends Component {
     })
     this.on('click', '[data-toggle]', (_e, el) => store.toggleFeature(el.dataset.toggle!))
     this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
+    this.on('change', '#include-deps', (_e, el) => {
+      this.includeDependencies = (el as HTMLInputElement).checked
+    })
     this.on('change', '#include-syntax', (_e, el) => {
       this.includeSyntax = (el as HTMLInputElement).checked
       this.renderKeepingFocus()

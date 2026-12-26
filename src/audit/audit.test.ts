@@ -62,6 +62,12 @@ describe('rules generated from MDN data', () => {
   it('does not mistake declarations for selectors', () => {
     expect(Object.keys(scanWith({ 'a.css': '.a { float:right; }' })).filter(id => id.startsWith('wf-'))).toEqual([])
   })
+  it('tells standard features from what libraries and preprocessors name the same way', () => {
+    const wf = (files: Record<string, string>) => Object.keys(scanWith(files)).filter(id => id.startsWith('wf-'))
+    expect(wf({ 'a.js': 'const C = React.createContext(null)\nmap.getBounds()\nuse(field.initialValue)\nconst t0_2 = t0_1', 'a.scss': '@mixin a { color: red }', 'a.css': '.a { @apply border; clip: rect(0,0,0,0) }' }).filter(id => id !== 'wf-clip')).toEqual([])
+    expect(wf({ 'a.js': 'const n = 1_000' })).toEqual(['wf-numeric-separators'])
+    expect(wf({ 'a.css': '.a { @apply --m }' })).toEqual(['wf-mixin'])
+  })
   it('detects feature detection of generated API rules', () => {
     const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })
     expect(found['wf-structured-clone']!.mitigations?.[0]?.type).toBe('guard')
@@ -114,7 +120,7 @@ describe('scanner', () => {
   })
   it('detects tooling', () => {
     const t = detectTooling(JSON.stringify({ devDependencies: { vite: '1', autoprefixer: '1' }, dependencies: { 'core-js': '3' } }))
-    expect(t).toEqual({ transpilers: ['vite'], prefixers: ['autoprefixer'], polyfills: ['core-js'] })
+    expect(t).toEqual({ transpilers: ['vite'], dependencyTranspilers: ['vite'], prefixers: ['autoprefixer'], polyfills: ['core-js'] })
   })
 })
 

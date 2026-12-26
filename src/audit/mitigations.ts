@@ -146,7 +146,13 @@ export const GRACEFUL_CSS = new Set([
   'loading-lazy-attr',
   'srcset',
   'css-appearance',
+  'wf-scrollbar-width',
+  'wf-print-color-adjust',
+  'wf-color-adjust',
 ])
+
+/** APIs that are only hints or information: without support, setting or reading them has no harmful effect */
+export const GRACEFUL_API = new Set(['wf-fetch-priority', 'wf-resource-size', 'wf-with'])
 
 /** Global names used to feature-detect JS APIs (`'X' in window`, `typeof X`, `if (navigator.x)`…) */
 export const API_IDENTIFIERS: Record<string, string[]> = {
@@ -185,7 +191,7 @@ export const API_IDENTIFIERS: Record<string, string[]> = {
   'web-bluetooth': ['navigator.bluetooth'],
   webusb: ['navigator.usb'],
   'web-serial': ['navigator.serial'],
-  streams: ['ReadableStream'],
+  streams: ['ReadableStream', 'TransformStream'],
   'view-transitions': ['startViewTransition'],
   dialog: ['showModal', 'HTMLDialogElement'],
   temporal: ['Temporal'],

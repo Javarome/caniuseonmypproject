@@ -27,6 +27,12 @@ caniuse.com tells you whether a feature is available *in general*.
     (`@supports`, `CSS.supports()`, `'X' in window`, `typeof X`, `if (navigator.x)`…), CSS that browsers
     simply **ignore** (`scrollbar-color`, `::selection`…), or a **fallback** marked manually.
 
+  - what the **runtime dependencies** need: the packages imported by the code are audited too, recursively. The audit
+    follows the module graph like a production browser bundler (`exports` conditions, `browser` field, `sideEffects`
+    tree shaking), and scans only the files it reaches, in the version of the npm, pnpm or Yarn lockfile. Packages are
+    read from the folder's `node_modules`, or from jsDelivr (never for private registries declared in `.npmrc` or the
+    lockfile). Their JS syntax counts too, unless the build tool also transpiles dependencies.
+
   False positives can be dismissed; everything runs in the browser (GitHub API, 2 requests per audit).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
@@ -50,11 +56,20 @@ into the site, so it is always as fresh as its sources:
 - MDN browser-compat-data browser files for Opera, Opera Android and Samsung Internet, to derive their
   support from Chrome's through their Blink version.
 
+Dependency code comes from `cdn.jsdelivr.net/npm` and file lists from `data.jsdelivr.com`. As a published version never
+changes, the features needed by each of its files are cached in IndexedDB and reused by all projects, until the detection
+rules change (bump `SCAN_VERSION` in `scan.ts` when changing how files are scanned or parsed).
+
+Known limits of the dependency audit: tree shaking stops at files (all of a used file counts), runtimes that frameworks
+add without an import in the sources (e.g. Next.js's own client) are not seen, nor are scripts loaded from a CDN, and
+`bun.lock` is not read (the latest version allowed by `package.json` is audited instead).
+
 The `caniuse-db` and `web-features` npm packages are dev dependencies used by the tests only.
 
 ```
 src/
-  audit/       detection rules (curated + generated from MDN keys), mitigations, scanner, sources, declared-vs-reality
+  audit/       detection rules (curated + generated from MDN keys), mitigations, scanner, sources, declared-vs-reality,
+               dependencies (lockfiles, module resolution, graph walk, scan cache)
   data/        live data loading, caniuse & web-features conversion, support engine, Browserslist targets, search
   state/       store: projects (localStorage), UI state, support cache
   components/  custom elements (shadow DOM): ciu-app, ciu-project-editor, ciu-feature-list, ciu-feature-detail, ciu-audit-view

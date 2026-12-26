@@ -1,3 +1,4 @@
+import type { DependenciesReport } from '../audit/dependencies'
 import type { Finding, Tooling } from '../audit/scan'
 
 /** Compact caniuse data as produced by scripts/build-data.mjs */
@@ -87,5 +88,7 @@ export interface AuditRecord {
   declaredQuery?: string
   declaredQueryFile?: string
   tooling: Tooling
+  /** Audit of the runtime dependencies (absent when disabled, or for older audits) */
+  dependencies?: DependenciesReport
   findings: Finding[]
 }

@@ -9,6 +9,8 @@ import type { Lang, Rule, RuleKind } from './rules'
 export interface DynamicRule extends Rule {
   /** A word that must appear in the file for the rule to be worth running (fast pre-filter) */
   needle?: string
+  /** Global that the rule looks for: it does not apply to files declaring their own */
+  ownable?: string
   /** Global names whose feature detection (`'X' in window`…) mitigates the feature */
   idents?: string[]
 }
@@ -42,14 +44,20 @@ const SYNTAX: Record<string, RegExp> = {
   'javascript.statements.await_using': /\bawait\s+using\s+[A-Za-z_$]/,
   'javascript.statements.import.import_attributes': /\bimport\b[^;\n]*\bwith\s*\{\s*type\s*:/,
   'javascript.statements.for_await_of': /\bfor\s+await\s*\(/,
-  'javascript.grammar.numeric_separators': /\d_\d/,
+  'javascript.grammar.numeric_separators': /(?<![\w$])\d[\da-fA-FxXoObB]*_\d/,
   'javascript.grammar.hashbang_comments': /^#!/,
 }
 
+/** Web API names that libraries commonly use for something else (React.createContext, map.getBounds…) */
+const AMBIGUOUS = new Set([
+  'createContext', 'isActive', 'setPriority', 'getBounds', 'getIds', 'getProperties', 'projectionMatrix', 'scheduler', 'getContext',
+  'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName',
+])
+
 const UNIT_TYPES = new Set(['length', 'angle', 'time', 'frequency', 'resolution', 'flex'])
 
-function rule(feature: string, kind: RuleKind, lang: Lang[], pattern: string, needle?: string, idents?: string[], flags = ''): DynamicRule {
-  return { feature, kind, lang, pattern: new RegExp(pattern, flags), needle, idents }
+function rule(feature: string, kind: RuleKind, lang: Lang[], pattern: string, needle?: string, idents?: string[], ownable?: string): DynamicRule {
+  return { feature, kind, lang, pattern: new RegExp(pattern), needle, idents, ownable }
 }
 
 /** Rules for one BCD key; `unique(name)` tells whether a member name identifies a single feature */
@@ -70,13 +78,17 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
       return [rule(feature, 'css', CSS, `::?${esc(p[2]!)}(?![\\w-])[^;{}]*\\{`, p[2])]
     }
     if (group === 'at-rules' && p.length === 3 && isCssIdent(p[2]!)) {
-      return [rule(feature, 'css', CSS, `@${esc(p[2]!)}(?![\\w-])`, p[2])]
+      // Tailwind has its own @apply, and Sass its own @mixin and @function: the standard ones take --dashed names
+      const dashed = ['apply', 'mixin', 'function'].includes(p[2]!) ? '\\s+--' : '(?![\\w-])'
+      return [rule(feature, 'css', CSS, `@${esc(p[2]!)}${dashed}`, p[2])]
     }
     if (group === 'at-rules' && p.length === 4 && (p[2] === 'media' || p[2] === 'container') && isCssIdent(p[3]!)) {
       return [rule(feature, 'css', CSS, `@(media|container)[^{]*\\(\\s*${esc(p[3]!)}\\s*[:)<>=]`, p[3])]
     }
     if (group === 'types' && p.length >= 4 && isCssIdent(p.at(-1)!)) {
       const last = p.at(-1)!
+      // Unlike the old `clip: rect(…)`
+      if (p[2] === 'basic-shape') return [rule(feature, 'css', CSS, `(clip-path|offset-path|shape-outside)\\s*:[^;{}]*[^\\w-]${esc(last)}\\(`, last)]
       if (UNIT_TYPES.has(p[2]!)) return [rule(feature, 'css', CSS, `\\d${esc(last)}(?![\\w-])`, last)]
       return [rule(feature, 'css', CSS, `(^|[^\\w-])${esc(last)}\\(`, last)]
     }
@@ -85,7 +97,7 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
   if (area === 'javascript' && group === 'builtins') {
     const X = p[2]!
     if (!isJsIdent(X)) return []
-    if (p.length === 3) return [rule(feature, 'api', ['js'], `\\b${esc(X)}\\.[A-Za-z_$]|\\bnew\\s+${esc(X)}\\b`, X, [X])]
+    if (p.length === 3) return [rule(feature, 'api', ['js'], `\\b${esc(X)}\\.[A-Za-z_$]|\\bnew\\s+${esc(X)}\\b`, X, [X], X)]
     if (p.length !== 4) return []
     const isStatic = p[3]!.endsWith('_static')
     const m = p[3]!.replace(/_static$/, '')
@@ -98,8 +110,9 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
     const I = group!
     if (!isJsIdent(I)) return []
     if (p.length === 2) {
-      if (/^[A-Z]/.test(I)) return [rule(feature, 'api', JS, `\\bnew\\s+${esc(I)}\\(|\\b${esc(I)}\\.[a-z]\\w*\\(|\\binstanceof\\s+${esc(I)}\\b`, I, [I])]
-      return [rule(feature, 'api', JS, `(^|[^\\w$.])${esc(I)}\\(`, I, [I])]
+      if (AMBIGUOUS.has(I)) return []
+      if (/^[A-Z]/.test(I)) return [rule(feature, 'api', JS, `\\bnew\\s+${esc(I)}\\(|\\b${esc(I)}\\.[a-z]\\w*\\(|\\binstanceof\\s+${esc(I)}\\b`, I, [I], I)]
+      return [rule(feature, 'api', JS, `(^|[^\\w$.])${esc(I)}\\(`, I, [I], I)]
     }
     if (p.length !== 3) return []
     const m = p[2]!
@@ -113,16 +126,17 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
       return isJsIdent(name) ? [rule(feature, 'api', JS, `\\b${esc(I)}\\.${esc(name)}\\b`, name, [`${I}.${name}`])] : []
     }
     if (!isJsIdent(m)) return []
-    if (m === I) return [rule(feature, 'api', JS, `\\bnew\\s+${esc(I)}\\(`, I, [I])]
+    if (m === I) return [rule(feature, 'api', JS, `\\bnew\\s+${esc(I)}\\(`, I, [I], I)]
     if (I === 'Navigator' || I === 'WorkerNavigator') return [rule(feature, 'api', JS, `\\bnavigator\\.${esc(m)}\\b`, m, [`navigator.${m}`])]
     if (I === 'Document') return [rule(feature, 'api', JS, `\\bdocument\\.${esc(m)}\\b`, m, [`document.${m}`])]
     if (I === 'CSS') return [rule(feature, 'api', JS, `\\bCSS\\.${esc(m)}\\b`, m, [`CSS.${m}`])]
     if (I === 'Window') {
       const rules = [rule(feature, 'api', JS, `\\bwindow\\.${esc(m)}\\b`, m, [m])]
-      if (unique(m) && isDistinctive(m, 6)) rules.push(rule(feature, 'api', JS, `(^|[^\\w$.])${esc(m)}\\(`, m, [m]))
+      if (unique(m) && isDistinctive(m, 6)) rules.push(rule(feature, 'api', JS, `(^|[^\\w$.])${esc(m)}\\(`, m, [m], m))
       return rules
     }
-    if (!unique(m)) return []
+    // Members of CSSOM rules have generic names (initialValue…), and their CSS is detected anyway
+    if (!unique(m) || /^CSS\w*(Rule|Descriptors|Declarations)$/.test(I)) return []
     // Method calls of distinctive names, or long distinctive property names (CSS class selectors look like properties)
     const rules: DynamicRule[] = []
     if (isDistinctive(m, 6)) rules.push(rule(feature, 'api', JS, `\\.${esc(m)}\\(`, m))
@@ -157,7 +171,7 @@ export function rulesFromDb(db: CaniuseDb): DynamicRule[] {
   const cached = cache.get(db)
   if (cached) return cached
   const owners = db.memberOwners ?? {}
-  const unique = (key: string) => (owners[memberName(`api.x.${key}`)!] ?? 0) <= 1
+  const unique = (key: string) => !AMBIGUOUS.has(key) && (owners[memberName(`api.x.${key}`)!] ?? 0) <= 1
   const rules: DynamicRule[] = []
   for (const [id, f] of Object.entries(db.features)) {
     if (!f.compat || (f.baseline?.lowDate && f.baseline.lowDate < OLD)) continue

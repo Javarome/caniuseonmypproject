@@ -114,13 +114,15 @@ export class FeatureDetail extends Component {
 
       ${
         finding && origin
-          ? `<section class="card"><h3>Found in ${esc(store.project.name)}'s code</h3>
+          ? `<section class="card"><h3>Found in ${finding.onlyInPackages ? `the dependencies of ${esc(store.project.name)}` : `${esc(store.project.name)}'s code${finding.packages ? ' and dependencies' : ''}`}</h3>
               <p class="small muted">${finding.count} occurrence${finding.count > 1 ? 's' : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
+              ${finding.packages ? `<p class="small">Used by ${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p>` : ''}
               ${store.mitigations(id).length ? `<p class="small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(store.mitigations(id)))}</p>` : ''}
               <ul class="evidence">${finding.occurrences
                 .map(o => {
                   const loc = `${o.file}:${o.line}`
-                  const href = store.project.audit?.blobUrl ? `${store.project.audit.blobUrl}${o.file}#L${o.line}` : ''
+                  const base = store.project.audit?.blobUrl
+                  const href = o.package ? o.url : base && `${base}${o.file}#L${o.line}`
                   return `<li>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`}<br><code>${esc(o.snippet)}</code></li>`
                 })
                 .join('')}</ul>

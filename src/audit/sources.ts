@@ -1,6 +1,11 @@
 import { extractQuery } from '../data/targets'
 import type { DynamicRule } from './bcd-rules'
-import { detectTooling, isScannable, Scanner, type ScanResult } from './scan'
+import { auditDependencies, implicitImports, type OwnImport, type OwnManifest } from './dependencies'
+import { browserCache } from './cache'
+import { LOCKFILES, parseLockfile } from './lockfiles'
+import { parseModule } from './modules'
+import { LANG_BY_EXTENSION } from './rules'
+import { CompiledRules, detectTooling, EXCLUDED_DIR, extensionOf, isScannable, mergeFindings, Scanner, stripComments, type ScanResult } from './scan'
 
 /** A set of files to audit, from GitHub or a local folder */
 export interface AuditSource {
@@ -21,6 +26,7 @@ export interface Progress {
 
 const MAX_FILES = 2000
 const MAX_SIZE = 400_000
+const MAX_MANIFESTS = 100
 const CONCURRENCY = 8
 
 /** Parses github.com/owner/repo[/tree/ref[/path]] (or owner/repo) */
@@ -103,10 +109,35 @@ function dependencyNames(packageJson: string | undefined): string[] {
   }
 }
 
+/** The package.json files of the project and its workspaces */
+async function ownManifests(source: AuditSource): Promise<OwnManifest[]> {
+  const paths = source.files
+    .map(f => f.path)
+    .filter(p => /(^|\/)package\.json$/.test(p) && !EXCLUDED_DIR.test(p))
+    .sort((a, b) => a.split('/').length - b.split('/').length)
+    .slice(0, MAX_MANIFESTS)
+  const manifests = await Promise.all(
+    paths.map(async path => {
+      try {
+        return [{ dir: path.replace(/\/?package\.json$/, ''), manifest: JSON.parse(await source.read(path)) }]
+      } catch {
+        return []
+      }
+    }),
+  )
+  return manifests.flat()
+}
+
+export interface AuditOptions {
+  /** Also audit the code of the runtime dependencies */
+  dependencies?: boolean
+}
+
 export async function runAudit(
   source: AuditSource,
   onProgress: (p: Progress) => void,
   extraRules: DynamicRule[] = [],
+  options: AuditOptions = {},
 ): Promise<ScanResult & { skipped: number }> {
   onProgress({ phase: 'Reading project configuration' })
   const pkgPath = rootConfig(source.files, 'package.json')
@@ -136,14 +167,24 @@ export async function runAudit(
   const candidates = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
   const selected = candidates.slice(0, MAX_FILES)
   const skipped = candidates.length - selected.length
-  const scanner = new Scanner(extraRules)
+  const rules = new CompiledRules(extraRules)
+  const scanner = new Scanner(rules)
+  const imports: OwnImport[] = []
   let done = 0
   let next = 0
   const worker = async () => {
     while (next < selected.length) {
       const file = selected[next++]!
       try {
-        scanner.scan(file.path, await source.read(file.path))
+        const content = await source.read(file.path)
+        scanner.scan(file.path, content)
+        if (options.dependencies) {
+          const lang = LANG_BY_EXTENSION[extensionOf(file.path)]!
+          const { imports: refs, reexports, stars } = parseModule(stripComments(content, lang), lang)
+          for (const ref of refs) imports.push({ ...ref, file: file.path })
+          for (const r of reexports) imports.push({ specifier: r.specifier, names: r.local === '*' ? '*' : [r.local], via: 'import', file: file.path })
+          for (const specifier of stars) imports.push({ specifier, names: '*', via: 'import', file: file.path })
+        }
       } catch (e) {
         console.warn(e)
       }
@@ -151,12 +192,33 @@ export async function runAudit(
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+  const dependencies = options.dependencies ? await scanDependencies(source, onProgress, rules, dependencyNames(pkg), [...imports, ...implicitImports(selected.map(f => f.path))]) : undefined
   return {
     filesScanned: scanner.filesScanned,
-    findings: scanner.results(dependencyNames(pkg)),
+    findings: mergeFindings(scanner.results(dependencyNames(pkg), dependencies?.polyfills), dependencies?.findings ?? []),
+    dependencies: dependencies?.report,
     declaredQuery,
     declaredQueryFile,
     tooling: detectTooling(pkg),
     skipped,
   }
+}
+
+async function scanDependencies(source: AuditSource, onProgress: (p: Progress) => void, rules: CompiledRules, dependencyNames: string[], imports: OwnImport[]) {
+  onProgress({ phase: 'Resolving dependencies' })
+  const read = async (path: string | undefined) => (path ? source.read(path).catch(() => undefined) : undefined)
+  const lockPath = LOCKFILES.map(name => rootConfig(source.files, name)).find(Boolean)
+  const lockContent = await read(lockPath)
+  return auditDependencies({
+    imports,
+    manifests: await ownManifests(source),
+    lockfile: lockPath && lockContent ? parseLockfile(lockPath, lockContent) : undefined,
+    cache: await browserCache(),
+    npmrc: await read(rootConfig(source.files, '.npmrc')),
+    localFiles: new Map(source.files.filter(f => /(^|\/)node_modules\//.test(f.path)).map(f => [f.path, f.size])),
+    readLocal: path => source.read(path),
+    rules,
+    dependencyNames,
+    onProgress: (packages, files) => onProgress({ phase: `Scanning dependencies: ${packages} package${packages > 1 ? 's' : ''}, ${files} files` }),
+  })
 }
