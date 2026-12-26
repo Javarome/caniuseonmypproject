@@ -31,6 +31,8 @@ export class AuditView extends Component {
     p { margin: 0; }
     form { display: flex; gap: 0.5rem; }
     form input { flex: 1; }
+    fieldset { margin: 0; padding: 0.75rem 0 0; border: 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+    legend { float: left; padding: 0; font-size: 0.85rem; font-weight: 600; }
     #exclude { width: 100%; box-sizing: border-box; margin: 0.5rem 0 0.35rem; font-family: var(--mono); font-size: 0.85rem; resize: vertical; }
     .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
     .progress { font-size: 0.85rem; color: var(--muted); }
@@ -104,20 +106,23 @@ export class AuditView extends Component {
           <input type="text" id="repo" placeholder="https://github.com/owner/repo (public)" value="${esc(ghSource)}" autocomplete="off" aria-label="GitHub repository URL" ${this.running ? 'disabled' : ''}>
           <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit</button>
         </form>
-        <label class="toggle">
-          <input type="checkbox" id="include-deps" ${this.includeDependencies ? 'checked' : ''} ${this.running ? 'disabled' : ''}>
-          <span>Audit runtime dependencies too <span class="muted">— the packages your code imports; those not found in a local <code>node_modules</code> are downloaded from jsDelivr, which sees their names</span></span>
-        </label>
-        <details id="exclude-details" ${this.exclude.trim() || this.excludeOpen ? 'open' : ''}>
-          <summary>Exclude files from the scan</summary>
-          <textarea id="exclude" rows="3" spellcheck="false" aria-label="Files to exclude, one pattern by line" aria-describedby="exclude-help" placeholder="*.html&#10;/archives/&#10;!/index.html" ${this.running ? 'disabled' : ''}>${esc(this.exclude)}</textarea>
-          <p class="small muted" id="exclude-help">One pattern by line, as in <code>.gitignore</code>: <code>*.html</code>, <code>/archives/</code>, and <code>!/index.html</code> to keep a file anyway. Everything is scanned by default, except tests, build output and configuration files. Use <code>node_modules/name/</code> to leave out a dependency.</p>
-        </details>
         <div class="row small muted">
           or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Scan a local folder</button>
           <input type="file" id="folder" webkitdirectory multiple hidden>
           ${audit ? `<button id="clear-audit" class="danger" ${this.running ? 'disabled' : ''}>${icon('trash')} Remove audit</button>` : ''}
         </div>
+        <fieldset>
+          <legend>Options for both GitHub and local audits</legend>
+          <label class="toggle">
+            <input type="checkbox" id="include-deps" ${this.includeDependencies ? 'checked' : ''} ${this.running ? 'disabled' : ''}>
+            <span>Audit runtime dependencies too <span class="muted">— the packages your code imports; those not found in a local <code>node_modules</code> are downloaded from jsDelivr, which sees their names</span></span>
+          </label>
+          <details id="exclude-details" ${this.exclude.trim() || this.excludeOpen ? 'open' : ''}>
+            <summary>Exclude files from the scan</summary>
+            <textarea id="exclude" rows="3" spellcheck="false" aria-label="Files to exclude, one pattern by line" aria-describedby="exclude-help" placeholder="*.html&#10;/archives/&#10;!/index.html" ${this.running ? 'disabled' : ''}>${esc(this.exclude)}</textarea>
+            <p class="small muted" id="exclude-help">One pattern by line, as in <code>.gitignore</code>: <code>*.html</code>, <code>/archives/</code>, and <code>!/index.html</code> to keep a file anyway. Everything is scanned by default, except tests, build output and configuration files. Use <code>node_modules/name/</code> to leave out a dependency.</p>
+          </details>
+        </fieldset>
         <div class="progress" aria-live="polite">${this.renderProgress()}</div>
         ${this.error ? `<p class="error" role="alert">${esc(this.error)}</p>` : ''}
       </section>
