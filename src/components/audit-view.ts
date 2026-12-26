@@ -31,6 +31,7 @@ export class AuditView extends Component {
     p { margin: 0; }
     form { display: flex; gap: 0.5rem; }
     form input { flex: 1; }
+    #exclude { width: 100%; box-sizing: border-box; margin: 0.5rem 0 0.35rem; font-family: var(--mono); font-size: 0.85rem; resize: vertical; }
     .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
     .progress { font-size: 0.85rem; color: var(--muted); }
     progress { width: 100%; accent-color: var(--accent); }
@@ -76,11 +77,22 @@ export class AuditView extends Component {
   /** Count JS syntax features in the reality check (undefined: automatic) */
   private includeSyntax?: boolean
   private includeDependencies = true
+  /** Exclusions being typed, saved in the project when the audit starts */
+  private excludeDraft?: { project: string; text: string }
+
+  private excludeOpen = false
+  /** Repository being typed */
+  private sourceDraft?: { project: string; text: string }
+
+  private get exclude(): string {
+    const { id, exclude } = store.project
+    return this.excludeDraft?.project === id ? this.excludeDraft.text : exclude ?? ''
+  }
 
   protected render() {
     const project = store.project
     const audit = project.audit
-    const ghSource = audit && parseGitHubUrl(audit.source) ? audit.source : ''
+    const ghSource = this.sourceDraft?.project === project.id ? this.sourceDraft.text : audit && parseGitHubUrl(audit.source) ? audit.source : ''
     this.root.innerHTML = `
       <section class="card">
         <h2>Audit the code of ${esc(project.name)}</h2>
@@ -96,6 +108,11 @@ export class AuditView extends Component {
           <input type="checkbox" id="include-deps" ${this.includeDependencies ? 'checked' : ''} ${this.running ? 'disabled' : ''}>
           <span>Audit runtime dependencies too <span class="muted">— the packages your code imports; those not found in a local <code>node_modules</code> are downloaded from jsDelivr, which sees their names</span></span>
         </label>
+        <details id="exclude-details" ${this.exclude.trim() || this.excludeOpen ? 'open' : ''}>
+          <summary>Exclude files from the scan</summary>
+          <textarea id="exclude" rows="3" spellcheck="false" aria-label="Files to exclude, one pattern by line" aria-describedby="exclude-help" placeholder="*.html&#10;/archives/&#10;!/index.html" ${this.running ? 'disabled' : ''}>${esc(this.exclude)}</textarea>
+          <p class="small muted" id="exclude-help">One pattern by line, as in <code>.gitignore</code>: <code>*.html</code>, <code>/archives/</code>, and <code>!/index.html</code> to keep a file anyway. Everything is scanned by default, except tests, build output and configuration files. Use <code>node_modules/name/</code> to leave out a dependency.</p>
+        </details>
         <div class="row small muted">
           or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Scan a local folder</button>
           <input type="file" id="folder" webkitdirectory multiple hidden>
@@ -158,7 +175,7 @@ export class AuditView extends Component {
       <section class="card">
         <div class="head">
           <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : 'Inventory check'}</h3>
-          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected</span>` : ''}
+          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.excluded ? ` (${audit.excluded} excluded)` : ''}${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected</span>` : ''}
         </div>
         <ul class="warnings">${warnings.map(w => `<li class="w-${w.severity}"><span class="sev" aria-hidden="true">${SEVERITY_ICON[w.severity]}</span><div>${w.html}</div></li>`).join('')}</ul>
       </section>
@@ -295,7 +312,11 @@ export class AuditView extends Component {
     }
     if (audit) list.push(...this.dependencyWarnings(audit))
     if (audit?.skipped || audit?.truncated) {
-      list.push({ severity: 'info', html: `The audit is partial: ${audit.truncated ? 'the repository is too large for the GitHub API listing' : `${audit.skipped} files were not scanned (limit reached)`}. Audit a sub-folder for a complete result.` })
+      list.push({ severity: 'info', html: `The audit is partial: ${audit.truncated ? 'the repository is too large for the GitHub API listing' : `${audit.skipped} files were not scanned (limit reached)`}. ${audit.largest?.length ? '' : 'Audit a sub-folder for a complete result.'}${
+        audit.largest?.length
+          ? `Exclude some for a complete result, then audit again:<div class="row">${audit.largest.map(g => `<button data-exclude="${esc(g.pattern)}" ${this.exclude.split('\n').includes(g.pattern) ? 'disabled' : ''}>${icon('eyeOff')} ${esc(g.pattern)} (${g.count})</button>`).join('')}</div>`
+          : ''
+      }` })
     }
     if (!broken.length && !degraded.length && ids.length) {
       list.push({ severity: 'ok', html: `The ${ids.length} feature${ids.length > 1 ? 's' : ''} checked ${ids.length > 1 ? 'are' : 'is'} supported by all the declared targets.` })
@@ -316,7 +337,7 @@ export class AuditView extends Component {
     if (unresolved.length || truncated) {
       list.push({
         severity: 'warn',
-        html: `${unresolved.length ? `${unresolved.length} imported package${unresolved.length > 1 ? 's' : ''} could not be fully audited: ${unresolved.map(u => `<code>${esc(u.name)}</code> (${esc(u.reason)})`).join(', ')}. Scan a local folder with its <code>node_modules</code> to include ${unresolved.length > 1 ? 'them' : 'it'}.` : ''}${truncated ? ' The dependencies have too many files: some were not scanned.' : ''}`,
+        html: `${unresolved.length ? `${unresolved.length} imported package${unresolved.length > 1 ? 's' : ''} could not be fully audited: ${unresolved.map(u => `<code>${esc(u.name)}</code> (${esc(u.reason)})`).join(', ')}. Scan a local folder with its <code>node_modules</code> to include ${unresolved.length > 1 ? 'them' : 'it'}.` : ''}${truncated ? ' The dependencies have too many files: some were not scanned. Exclude those that do not reach browsers, e.g. <code>node_modules/name/</code>.' : ''}`,
       })
     }
     if (packages.length && !lockfile) {
@@ -434,6 +455,9 @@ export class AuditView extends Component {
   }
 
   private async audit(load: () => Promise<AuditSource>) {
+    const exclude = this.exclude.trim()
+    if (exclude !== (store.project.exclude ?? '')) store.update({ exclude: exclude || undefined })
+    this.excludeDraft = undefined
     this.running = true
     this.error = ''
     this.progress = { phase: 'Listing files' }
@@ -447,15 +471,18 @@ export class AuditView extends Component {
           this.updateProgress()
         },
         rulesFromDb(store.db),
-        { dependencies: this.includeDependencies },
+        { dependencies: this.includeDependencies, exclude },
       )
       this.includeSyntax = undefined
+      this.sourceDraft = undefined
       store.setAudit({
         source: source.label,
         blobUrl: source.blobUrl,
         date: Date.now(),
         filesScanned: result.filesScanned,
         skipped: result.skipped,
+        excluded: result.excluded || undefined,
+        largest: result.largest,
         truncated: source.truncated,
         declaredQuery: result.declaredQuery,
         declaredQueryFile: result.declaredQueryFile,
@@ -464,7 +491,7 @@ export class AuditView extends Component {
         // Keep the stored audit small
         findings: result.findings.map(f => ({ ...f, occurrences: [...f.occurrences.filter(o => !o.package).slice(0, 3), ...f.occurrences.filter(o => o.package).slice(0, 5)] })),
       })
-      if (!result.filesScanned) this.error = 'No CSS, JavaScript/TypeScript or HTML source file found.'
+      if (!result.filesScanned) this.error = result.excluded ? 'All the source files are excluded from the scan.' : 'No CSS, JavaScript/TypeScript or HTML source file found.'
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -489,6 +516,20 @@ export class AuditView extends Component {
     })
     this.on('click', '[data-toggle]', (_e, el) => store.toggleFeature(el.dataset.toggle!))
     this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
+    this.on('input', '#repo', (_e, el) => {
+      this.sourceDraft = { project: store.project.id, text: (el as HTMLInputElement).value }
+    })
+    this.on('input', '#exclude', (_e, el) => {
+      this.excludeDraft = { project: store.project.id, text: (el as HTMLTextAreaElement).value }
+    })
+    this.on('click', '#exclude-details summary', () => {
+      this.excludeOpen = !this.$<HTMLDetailsElement>('#exclude-details').open
+    })
+    this.on('click', '[data-exclude]', (_e, el) => {
+      this.excludeDraft = { project: store.project.id, text: [this.exclude.trim(), el.dataset.exclude].filter(Boolean).join('\n') }
+      this.renderKeepingFocus()
+      this.$('#exclude').scrollIntoView({ block: 'center' })
+    })
     this.on('change', '#include-deps', (_e, el) => {
       this.includeDependencies = (el as HTMLInputElement).checked
     })

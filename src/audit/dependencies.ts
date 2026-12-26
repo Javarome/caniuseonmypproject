@@ -71,6 +71,8 @@ export interface DependenciesInput {
   rules: CompiledRules
   /** Dependency names of package.json, for polyfills */
   dependencyNames: string[]
+  /** Packages left out by the user, with what only they import */
+  isExcluded?(name: string): boolean
   fetcher?: Fetcher
   /** Scans of published packages from previous audits */
   cache?: ScanCache
@@ -209,6 +211,7 @@ class Walker {
       this.unresolved.set(name, reason)
       return undefined
     }
+    if (this.input.isExcluded?.(name)) return undefined
     if (POLYFILL_PACKAGES[name]) {
       this.polyfills.add(name)
       return undefined

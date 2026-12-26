@@ -50,6 +50,7 @@ function cloneProject(p: Project): Project {
   const copy = newProject(p.name, p.query, p.features)
   if (Array.isArray(p.ignored)) copy.ignored = p.ignored
   if (Array.isArray(p.fallbacks)) copy.fallbacks = p.fallbacks
+  if (typeof p.exclude === 'string') copy.exclude = p.exclude
   if (p.audit && Array.isArray(p.audit.findings)) copy.audit = p.audit
   return copy
 }

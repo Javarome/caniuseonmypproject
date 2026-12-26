@@ -179,6 +179,11 @@ describe('dependencies audit', () => {
     const r = await audit("import { render } from '@testing-library/react'; import 'vitest'; import 'express'", { dependencies: { express: '4' }, devDependencies: { '@testing-library/react': '1', vitest: '1' } }, {})
     expect(r.report).toMatchObject({ packages: [], unresolved: [] })
   })
+  it('leaves excluded packages out', async () => {
+    const own = { dependencies: { a: '1.0.0' } }
+    const r = await audit("import 'a'", own, { 'a@1.0.0': { manifest: { main: 'i.js', dependencies: { b: '1' } }, files: { 'i.js': "require('b'); fetch(u)" } } }, { isExcluded: n => n === 'b' })
+    expect(r.report).toMatchObject({ packages: [{ name: 'a' }], unresolved: [] })
+  })
   it('reports packages that cannot be downloaded', async () => {
     const r = await audit("import 'nope'", { dependencies: { nope: '1.0.0' } }, {})
     expect(r.report.unresolved[0]!.reason).toContain('not found')

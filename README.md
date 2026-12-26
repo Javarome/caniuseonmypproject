@@ -33,6 +33,9 @@ caniuse.com tells you whether a feature is available *in general*.
     read from the folder's `node_modules`, or from jsDelivr (never for private registries declared in `.npmrc` or the
     lockfile). Their JS syntax counts too, unless the build tool also transpiles dependencies.
 
+  Everything is scanned by default (up to 2,000 files, styles and scripts first); each project can **exclude files** with
+  `.gitignore`-like patterns, e.g. `*.html` for the thousands of pages of a static site, or
+  `node_modules/name/` for a dependency that does not reach browsers.
   False positives can be dismissed; everything runs in the browser (GitHub API, 2 requests per audit).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
@@ -68,7 +71,7 @@ The `caniuse-db` and `web-features` npm packages are dev dependencies used by th
 
 ```
 src/
-  audit/       detection rules (curated + generated from MDN keys), mitigations, scanner, sources, declared-vs-reality,
+  audit/       detection rules (curated + generated from MDN keys), mitigations, file filter, scanner, sources, declared-vs-reality,
                dependencies (lockfiles, module resolution, graph walk, scan cache)
   data/        live data loading, caniuse & web-features conversion, support engine, Browserslist targets, search
   state/       store: projects (localStorage), UI state, support cache

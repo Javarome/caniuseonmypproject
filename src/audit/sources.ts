@@ -2,6 +2,7 @@ import { extractQuery } from '../data/targets'
 import type { DynamicRule } from './bcd-rules'
 import { auditDependencies, implicitImports, type OwnImport, type OwnManifest } from './dependencies'
 import { browserCache } from './cache'
+import { codeFirst, excludeFilter, excludePackageFilter, largestGroups, type FileGroup } from './filter'
 import { LOCKFILES, parseLockfile } from './lockfiles'
 import { parseModule } from './modules'
 import { LANG_BY_EXTENSION } from './rules'
@@ -131,6 +132,8 @@ async function ownManifests(source: AuditSource): Promise<OwnManifest[]> {
 export interface AuditOptions {
   /** Also audit the code of the runtime dependencies */
   dependencies?: boolean
+  /** Files of the project not to scan, in the .gitignore syntax */
+  exclude?: string
 }
 
 export async function runAudit(
@@ -138,7 +141,7 @@ export async function runAudit(
   onProgress: (p: Progress) => void,
   extraRules: DynamicRule[] = [],
   options: AuditOptions = {},
-): Promise<ScanResult & { skipped: number }> {
+): Promise<ScanResult & { skipped: number; excluded: number; largest?: FileGroup[] }> {
   onProgress({ phase: 'Reading project configuration' })
   const pkgPath = rootConfig(source.files, 'package.json')
   const rcPath = rootConfig(source.files, '.browserslistrc')
@@ -164,7 +167,9 @@ export async function runAudit(
     }
   }
 
-  const candidates = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
+  const isExcluded = excludeFilter(options.exclude)
+  const scannable = source.files.filter(f => isScannable(f.path) && f.size <= MAX_SIZE)
+  const candidates = codeFirst(scannable.filter(f => !isExcluded(f.path)))
   const selected = candidates.slice(0, MAX_FILES)
   const skipped = candidates.length - selected.length
   const rules = new CompiledRules(extraRules)
@@ -192,7 +197,7 @@ export async function runAudit(
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
-  const dependencies = options.dependencies ? await scanDependencies(source, onProgress, rules, dependencyNames(pkg), [...imports, ...implicitImports(selected.map(f => f.path))]) : undefined
+  const dependencies = options.dependencies ? await scanDependencies(source, onProgress, rules, dependencyNames(pkg), [...imports, ...implicitImports(selected.map(f => f.path))], options.exclude) : undefined
   return {
     filesScanned: scanner.filesScanned,
     findings: mergeFindings(scanner.results(dependencyNames(pkg), dependencies?.polyfills), dependencies?.findings ?? []),
@@ -201,10 +206,12 @@ export async function runAudit(
     declaredQueryFile,
     tooling: detectTooling(pkg),
     skipped,
+    excluded: scannable.length - candidates.length,
+    largest: skipped ? largestGroups(candidates.map(f => f.path)) : undefined,
   }
 }
 
-async function scanDependencies(source: AuditSource, onProgress: (p: Progress) => void, rules: CompiledRules, dependencyNames: string[], imports: OwnImport[]) {
+async function scanDependencies(source: AuditSource, onProgress: (p: Progress) => void, rules: CompiledRules, dependencyNames: string[], imports: OwnImport[], exclude?: string) {
   onProgress({ phase: 'Resolving dependencies' })
   const read = async (path: string | undefined) => (path ? source.read(path).catch(() => undefined) : undefined)
   const lockPath = LOCKFILES.map(name => rootConfig(source.files, name)).find(Boolean)
@@ -219,6 +226,7 @@ async function scanDependencies(source: AuditSource, onProgress: (p: Progress) =
     readLocal: path => source.read(path),
     rules,
     dependencyNames,
+    isExcluded: excludePackageFilter(exclude),
     onProgress: (packages, files) => onProgress({ phase: `Scanning dependencies: ${packages} package${packages > 1 ? 's' : ''}, ${files} files` }),
   })
 }

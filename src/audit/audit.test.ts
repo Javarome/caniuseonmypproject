@@ -4,7 +4,8 @@ import type { CaniuseDb } from '../data/types'
 import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
 import { detectTooling, isScannable, Scanner, stripComments } from './scan'
-import { parseGitHubUrl } from './sources'
+import { codeFirst, excludeFilter, excludePackageFilter, largestGroups } from './filter'
+import { parseGitHubUrl, runAudit } from './sources'
 import { rulesFromDb } from './bcd-rules'
 
 const db: CaniuseDb = testDb()
@@ -153,6 +154,41 @@ describe('mitigations', () => {
   it('knows CSS features that degrade gracefully', () => {
     expect(scan({ 'a.css': 'html { scrollbar-color: red blue }' })['css-scrollbar']!.mitigations?.[0]?.type).toBe('graceful')
     expect(scan({ 'a.js': 'document.startViewTransition(f)' })['view-transitions']!.mitigations).toBeUndefined()
+  })
+})
+
+describe('file filter', () => {
+  const kept = (patterns: string, ...paths: string[]) => paths.filter(p => !excludeFilter(patterns)(p))
+  it('excludes nothing by default', () => {
+    expect(kept('', 'a.html')).toEqual(['a.html'])
+    expect(kept('\n# comment\n/\n!', 'a.html')).toEqual(['a.html'])
+  })
+  it('supports the .gitignore syntax', () => {
+    expect(kept('*.html', 'a.html', 'x/y/b.html', 'a.html.js', 'a.css')).toEqual(['a.html.js', 'a.css'])
+    expect(kept('/time/', 'time/1/a.js', 'src/time/a.js', 'time')).toEqual(['src/time/a.js', 'time'])
+    expect(kept('time', 'time/1/a.js', 'src/time/a.js', 'src/timer/a.js')).toEqual(['src/timer/a.js'])
+    expect(kept('src/*/gen', 'src/a/gen/x.js', 'src/a/b/gen/x.js', 'x/src/a/gen/x.js')).toEqual(['src/a/b/gen/x.js', 'x/src/a/gen/x.js'])
+    expect(kept('src/**/*.js', 'src/a.js', 'src/b/c.js', 'src/c.css')).toEqual(['src/c.css'])
+    expect(kept('[id].tsx', 'app/[id].tsx', 'app/i.tsx')).toEqual(['app/i.tsx'])
+  })
+  it('includes files back with "!", the last pattern winning', () => {
+    expect(kept('*.html\r\n!/index.html', 'index.html', 'a/index.html')).toEqual(['index.html'])
+    expect(kept('/time/\n!time/*.css', 'time/a.css', 'time/a.html')).toEqual(['time/a.css'])
+  })
+  it('excludes dependencies only when they are named as such', () => {
+    const isExcluded = excludePackageFilter('time\n*.js\nnode_modules/@rr0/cms/\nnode_modules/codemirror-*')
+    expect(['time', 'chart.js', '@rr0/cms', '@rr0/time', 'codemirror-vim'].filter(isExcluded)).toEqual(['@rr0/cms', 'codemirror-vim'])
+  })
+  it('suggests the largest groups, and scans pages last', () => {
+    const paths = [...Array.from({ length: 30 }, (_, i) => `time/${i}.html`), 'a.js']
+    expect(largestGroups(paths)).toEqual([{ pattern: '*.html', count: 30 }, { pattern: '/time/', count: 30 }])
+    expect(codeFirst(paths.map(path => ({ path })))[0]!.path).toBe('a.js')
+  })
+  it('applies to audits', async () => {
+    const files: Record<string, string> = { 'a.html': '<dialog></dialog>', 'b.js': 'fetch(u)' }
+    const source = { label: 'x', files: Object.keys(files).map(path => ({ path, size: 9 })), read: async (p: string) => files[p]! }
+    expect(await runAudit(source, () => {}, [], { exclude: '*.html' })).toMatchObject({ filesScanned: 1, excluded: 1, skipped: 0 })
+    expect(await runAudit(source, () => {})).toMatchObject({ filesScanned: 2, excluded: 0 })
   })
 })
 

@@ -1,4 +1,5 @@
 import type { DependenciesReport } from '../audit/dependencies'
+import type { FileGroup } from '../audit/filter'
 import type { Finding, Tooling } from '../audit/scan'
 
 /** Compact caniuse data as produced by scripts/build-data.mjs */
@@ -68,6 +69,8 @@ export interface Project {
   ignored?: string[]
   /** Feature ids the code provides a fallback for (marked manually) */
   fallbacks?: string[]
+  /** Files the audit must not scan, in the .gitignore syntax */
+  exclude?: string
   /** Last audit of the project's code */
   audit?: AuditRecord
 }
@@ -82,6 +85,10 @@ export interface AuditRecord {
   filesScanned: number
   /** Files not scanned because of the file count limit */
   skipped: number
+  /** Files left out by the project's exclusions */
+  excluded?: number
+  /** Largest groups of files, when some were skipped */
+  largest?: FileGroup[]
   /** The GitHub file tree was truncated (very large repository) */
   truncated?: boolean
   /** Browserslist query found in the audited code */
