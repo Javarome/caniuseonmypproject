@@ -212,7 +212,7 @@ export class AuditView extends Component {
             : 'The code these files import from dependencies will be scanned too; how much is only known while scanning.'
       }</div>
       ${this.renderSuggestions(suggestions)}
-      ${groups.length ? `<div class="row suggestions"><span class="muted">Largest groups</span>${groups.map(g => `<button data-exclude="${esc(g.pattern)}">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
+      ${groups.length ? `<div class="row suggestions"><span class="muted">Largest groups</span>${groups.map(g => `<button data-exclude="${esc(g.pattern)}" title="Add to the exclusions">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
       ${
         files.length
           ? `<details id="files-details" ${this.filesOpen ? 'open' : ''}><summary>Show the files</summary><ul>${files
@@ -233,9 +233,9 @@ export class AuditView extends Component {
     const name = ({ patterns }: Suggestion) => (patterns.length > 3 ? `${patterns.slice(0, 2).join(', ')} and ${patterns.length - 2} more` : patterns.join(', '))
     return `<div><strong>Probably not worth scanning:</strong>
       <ul class="suggested">${suggestions
-        .map(s => `<li><button data-exclude="${esc(s.patterns.join('\n'))}" title="${esc(s.patterns.join('\n'))}">${icon('eyeOff')} ${esc(name(s))}</button> <span class="muted">${s.patterns[0]!.startsWith('node_modules/') ? '' : `${s.count.toLocaleString()} file${s.count > 1 ? 's' : ''}: `}${esc(s.reason)}</span></li>`)
+        .map(s => `<li><button data-exclude="${esc(s.patterns.join('\n'))}" title="${s.patterns.length > 3 ? `Add these to the exclusions:\n${esc(s.patterns.join('\n'))}` : 'Add to the exclusions'}">${icon('eyeOff')} ${esc(name(s))}</button> <span class="muted">${s.patterns[0]!.startsWith('node_modules/') ? '' : `${s.count.toLocaleString()} file${s.count > 1 ? 's' : ''}: `}${esc(s.reason)}</span></li>`)
         .join('')}</ul>
-      ${suggestions.length > 1 ? `<button data-exclude="${esc(suggestions.flatMap(s => s.patterns).join('\n'))}">${icon('eyeOff')} Exclude all of these</button>` : ''}</div>`
+      ${suggestions.length > 1 ? `<button data-exclude="${esc(suggestions.flatMap(s => s.patterns).join('\n'))}" title="Add all of these to the exclusions">${icon('eyeOff')} Exclude all of these</button>` : ''}</div>`
   }
 
   private updatePreview() {
@@ -483,7 +483,7 @@ export class AuditView extends Component {
     if (audit?.skipped || audit?.truncated) {
       list.push({ severity: 'info', html: `The audit is partial: ${audit.truncated ? 'the repository is too large for the GitHub API listing' : `${audit.skipped} files were not scanned (limit reached)`}. ${audit.largest?.length ? '' : 'Audit a sub-folder for a complete result.'}${
         audit.largest?.length
-          ? `Exclude some for a complete result, then audit again:<div class="row">${audit.largest.map(g => `<button data-exclude="${esc(g.pattern)}" ${this.exclude.split('\n').includes(g.pattern) ? 'disabled' : ''}>${icon('eyeOff')} ${esc(g.pattern)} (${g.count})</button>`).join('')}</div>`
+          ? `Exclude some for a complete result, then audit again:<div class="row">${audit.largest.map(g => `<button data-exclude="${esc(g.pattern)}" title="Add to the exclusions" ${this.exclude.split('\n').includes(g.pattern) ? 'disabled' : ''}>${icon('eyeOff')} ${esc(g.pattern)} (${g.count})</button>`).join('')}</div>`
           : ''
       }` })
     }
