@@ -14,6 +14,8 @@ const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
 /** Searchable list of caniuse features with their support verdict for the current project */
 export class FeatureList extends Component {
   static styles = `
+    p.note { margin: 0; padding: 0.75rem 1rem; }
+    li.note { display: block; padding: 0.75rem 1rem; background: var(--surface-2); }
     li.unused .badge, li.unused .meta .chip { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); }
 
     :host { display: flex; flex-direction: column; gap: 1rem; }
@@ -63,13 +65,19 @@ export class FeatureList extends Component {
     const used = new Set(store.inventory())
     let ids = searchFeatures(db, ui.search)
     if (ui.category) ids = ids.filter(id => db.features[id]!.categories.includes(ui.category))
-    if (ui.onlyUsed) ids = ids.filter(id => used.has(id))
+    const onlyUsed = ui.onlyUsed ?? used.size > 0
+    const searching = !!ui.search.trim()
+    // A search also finds the features that the project does not use yet, after those it uses
+    if (onlyUsed) ids = [...ids.filter(id => used.has(id)), ...(searching ? ids.filter(id => !used.has(id)) : [])]
     const supports = ids.map(id => store.support(id))
     const counts = Object.fromEntries(VERDICTS.map(v => [v, 0])) as Record<Verdict, number>
     for (const s of supports) counts[s.verdict]++
     const filtered = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
     // Array.sort is stable: equal shares keep the relevance/name order
-    const shown = ui.sort === 'missing' ? [...filtered].sort(byMissingShare) : filtered
+    const sorted = ui.sort === 'missing' ? [...filtered].sort(byMissingShare) : filtered
+    const split = onlyUsed && searching
+    const shown = split ? [...sorted.filter(s => used.has(s.id)), ...sorted.filter(s => !used.has(s.id))] : sorted
+    const firstUnused = split ? shown.findIndex(s => !used.has(s.id)) : -1
     const categories = [...new Set(Object.values(db.features).flatMap(f => f.categories))].sort()
     const usedSupports = [...used].map(id => store.support(id))
     const noTargets = !store.targets.targets.length
@@ -93,7 +101,7 @@ export class FeatureList extends Component {
             <option value="">All categories</option>
             ${categories.map(c => `<option ${c === ui.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
-          <span class="toggle"><input type="checkbox" id="only-used" ${ui.onlyUsed ? 'checked' : ''}><label for="only-used" class="toggle-label">★ Used by ${esc(project.name)} (${used.size})</label></span>
+          <span class="toggle"><input type="checkbox" id="only-used" ${onlyUsed ? 'checked' : ''}><label for="only-used" class="toggle-label">★ Used by ${esc(project.name)} (${used.size})</label></span>
         </div>
       </div></div>
 
@@ -101,13 +109,14 @@ export class FeatureList extends Component {
       ${usedSupports.length ? this.renderUsedSummary(usedSupports) : ''}
 
       <div class="card">
-        ${used.size && !ui.onlyUsed ? `<p class="small muted" style="margin:0;padding:0.75rem 1rem">All web features, used by ${esc(project.name)} or not. For those marked "not used", the support shown is what it would get by using them.</p>` : ''}
+        ${used.size && !onlyUsed ? '<p class="small muted note">All web features, to check one before using it.</p>' : ''}
         ${
           shown.length
-            ? `<ul>${shown.slice(0, this.limit).map(s => this.renderRow(s, used.has(s.id))).join('')}</ul>
+            ? `<ul>${shown.slice(0, this.limit).map((s, i) => `${i === firstUnused ? `<li class="note small muted">Not used by ${esc(project.name)}: the support shown is what it would get by using ${shown.length - i > 1 ? 'them' : 'it'}.</li>` : ''}${this.renderRow(s, used.has(s.id))}`).join('')}</ul>
                ${shown.length > this.limit ? `<div class="more"><button id="more">${icon('chevronDown')} Show ${Math.min(PAGE, shown.length - this.limit)} more of ${shown.length - this.limit}</button></div>` : ''}`
-            : `<p class="empty muted">${ui.onlyUsed && !used.size ? 'Star features (☆) or run an audit of the code to build this project\'s inventory.' : 'No feature matches.'}</p>`
+            : `<p class="empty muted">${onlyUsed && !used.size ? 'Star features (☆) or run an audit of the code to build this project\'s inventory.' : 'No feature matches.'}</p>`
         }
+        ${onlyUsed && !searching && used.size ? `<p class="small muted note">Search above to check any of the ${Object.keys(db.features).length.toLocaleString()} web features before using it, or untick "Used by ${esc(project.name)}" to browse them.</p>` : ''}
       </div>
     `
   }

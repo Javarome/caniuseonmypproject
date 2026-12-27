@@ -51,7 +51,7 @@ const SYNTAX: Record<string, RegExp> = {
 /** Web API names that libraries commonly use for something else (React.createContext, map.getBounds…) */
 const AMBIGUOUS = new Set([
   'createContext', 'isActive', 'setPriority', 'getBounds', 'getIds', 'getProperties', 'projectionMatrix', 'scheduler', 'getContext',
-  'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName', 'updateUI', 'getStringValue',
+  'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName', 'updateUI', 'getStringValue', 'getViewport',
 ])
 
 const UNIT_TYPES = new Set(['length', 'angle', 'time', 'frequency', 'resolution', 'flex'])

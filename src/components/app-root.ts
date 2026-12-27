@@ -43,8 +43,8 @@ export class AppRoot extends Component {
     if (!nav) return
     const tab = /^(audit$|browser )/.test(this.route ?? '') ? 'audit' : 'features'
     nav.innerHTML = `
-      <a href="#/" ${tab === 'features' ? 'aria-current="page"' : ''}>${icon('search')} Features</a>
-      <a href="#/audit" ${tab === 'audit' ? 'aria-current="page"' : ''}>${icon('list')} Inventory &amp; audit <span class="count">${store.inventory().length}</span></a>`
+      <a href="#/" ${tab === 'features' ? 'aria-current="page"' : ''}>${icon('search')} Features <span class="count" title="Web features that can be checked">${Object.keys(store.db.features).length}</span></a>
+      <a href="#/audit" ${tab === 'audit' ? 'aria-current="page"' : ''}>${icon('list')} Inventory &amp; audit <span class="count" title="Features used by the project">${store.inventory().length}</span></a>`
   }
   private route?: string
 

@@ -66,7 +66,7 @@ describe('rules generated from MDN data', () => {
   })
   it('tells standard features from what libraries and preprocessors name the same way', () => {
     const wf = (files: Record<string, string>) => Object.keys(scanWith(files)).filter(id => id.startsWith('wf-'))
-    expect(wf({ 'a.js': 'const C = React.createContext(null)\nmap.getBounds()\nuse(field.initialValue)\nconst t0_2 = t0_1', 'a.scss': '@mixin a { color: red }', 'a.css': '.a { @apply border; clip: rect(0,0,0,0) }' }).filter(id => id !== 'wf-clip')).toEqual([])
+    expect(wf({ 'a.js': 'const C = React.createContext(null)\nmap.getBounds()\nview.getViewport(x)\nuse(field.initialValue)\nconst t0_2 = t0_1', 'a.scss': '@mixin a { color: red }', 'a.css': '.a { @apply border; clip: rect(0,0,0,0) }' }).filter(id => id !== 'wf-clip')).toEqual([])
     expect(wf({ 'a.js': 'const n = 1_000' })).toEqual(['wf-numeric-separators'])
     expect(wf({ 'a.css': '.a { @apply --m }' })).toEqual(['wf-mixin'])
   })
