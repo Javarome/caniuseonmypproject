@@ -74,6 +74,8 @@ export interface Project {
   ignored?: string[]
   /** Feature ids the code provides a fallback for (marked manually) */
   fallbacks?: string[]
+  /** Feature ids known not to work on some targets, which the user accepts */
+  accepted?: string[]
   /** Files the audit must not scan, in the .gitignore syntax */
   exclude?: string
   /** Last audit of the project's code */

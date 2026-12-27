@@ -15,7 +15,7 @@ export interface Occurrence {
 
 /** How the code copes with the feature where it is not supported */
 export interface Mitigation {
-  type: 'polyfill' | 'guard' | 'graceful' | 'manual'
+  type: 'polyfill' | 'guard' | 'graceful' | 'manual' | 'accepted'
   /** Package name, feature-detection snippet… */
   detail: string
   file?: string

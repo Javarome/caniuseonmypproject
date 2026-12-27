@@ -124,12 +124,15 @@ export class FeatureList extends Component {
   }
 
   private renderUsedSummary(supports: FeatureSupport[]): string {
-    const failing = supports.filter(s => s.verdict === 'unsupported')
-    const partial = supports.filter(s => s.verdict === 'partial')
+    // What the code or the user settled is not a problem any more
+    const settled = supports.filter(s => ['unsupported', 'partial'].includes(s.verdict) && store.mitigations(s.id).length)
+    const failing = supports.filter(s => s.verdict === 'unsupported' && !settled.includes(s))
+    const partial = supports.filter(s => s.verdict === 'partial' && !settled.includes(s))
+    const settledText = settled.length ? ` <span class="muted">(${settled.length} not fully supported, but handled or accepted)</span>` : ''
     const text =
       !failing.length && !partial.length
-        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} <span class="t-y">supported</span> by its targets.`
-        : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `<span class="t-n">${failing.length} not supported</span>` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `<span class="t-a">${partial.length} partially supported</span>` : ''}.`
+        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} <span class="t-y">${settled.length ? 'supported or handled' : 'supported'}</span> by its targets${settledText}.`
+        : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `<span class="t-n">${failing.length} not supported</span>` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `<span class="t-a">${partial.length} partially supported</span>` : ''}${settledText}.`
     const problems = [...failing, ...partial]
       .map(s => {
         const usage = s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage

@@ -56,10 +56,17 @@ function cloneProject(p: Project): Project {
   const copy = newProject(p.name, p.query, p.features)
   if (Array.isArray(p.ignored)) copy.ignored = p.ignored
   if (Array.isArray(p.fallbacks)) copy.fallbacks = p.fallbacks
+  if (Array.isArray(p.accepted)) copy.accepted = p.accepted
   if (typeof p.exclude === 'string') copy.exclude = p.exclude
   if (p.audit && Array.isArray(p.audit.findings)) copy.audit = p.audit
   return copy
 }
+
+/**
+ * What the user says about a feature: nothing ("auto"), that the audit is wrong ("unused": false positive, "used": missed),
+ * or that it is fine where it is not supported ("handled" by the code, or "accepted" as it is)
+ */
+export type Decision = 'auto' | 'unused' | 'used' | 'handled' | 'accepted'
 
 export type Origin = 'manual' | 'audit' | 'both'
 
@@ -185,13 +192,36 @@ export class Store extends EventTarget {
   /** How the project copes with a feature where it is unsupported (from the audit, or marked manually) */
   mitigations(featureId: string, project = this.project): Mitigation[] {
     const found = project.audit?.findings.find(f => f.feature === featureId)?.mitigations ?? []
-    const manual: Mitigation[] = (project.fallbacks ?? []).includes(featureId) ? [{ type: 'manual', detail: 'fallback marked manually' }] : []
+    const manual: Mitigation[] = (project.fallbacks ?? []).includes(featureId) ? [{ type: 'manual', detail: 'marked manually' }] : []
+    if ((project.accepted ?? []).includes(featureId)) manual.push({ type: 'accepted', detail: 'accepted by the user' })
     return [...found, ...manual]
   }
 
-  toggleFallback(featureId: string) {
-    const fallbacks = this.project.fallbacks ?? []
-    this.update({ fallbacks: fallbacks.includes(featureId) ? fallbacks.filter(f => f !== featureId) : [...fallbacks, featureId] })
+  /** Whether the last audit found the feature, even if the user dismissed it */
+  isDetected(featureId: string): boolean {
+    return this.audited().includes(featureId)
+  }
+
+  decision(featureId: string): Decision {
+    const p = this.project
+    if (!this.origin(featureId)) return this.isDetected(featureId) ? 'unused' : 'auto'
+    if (p.accepted?.includes(featureId)) return 'accepted'
+    if (p.fallbacks?.includes(featureId)) return 'handled'
+    return this.isDetected(featureId) ? 'auto' : 'used'
+  }
+
+  /** Records what the user says about a feature, instead of any previous decision */
+  decide(featureId: string, decision: Decision) {
+    const p = this.project
+    const detected = this.isDetected(featureId)
+    const set = (list: string[] = [], on: boolean) => [...list.filter(f => f !== featureId), ...(on ? [featureId] : [])]
+    const settled = decision === 'handled' || decision === 'accepted'
+    this.update({
+      features: set(p.features, decision === 'used' || (settled && (!detected || p.features.includes(featureId)))),
+      ignored: set(p.ignored, decision === 'unused'),
+      fallbacks: set(p.fallbacks, decision === 'handled'),
+      accepted: set(p.accepted, decision === 'accepted'),
+    })
   }
 
   setAudit(audit: AuditRecord | undefined) {

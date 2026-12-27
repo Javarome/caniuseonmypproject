@@ -25,7 +25,7 @@ caniuse.com tells you whether a feature is available *in general*.
   - how the code copes with unsupported features, which then degrade instead of breaking:
     **polyfills** (dependencies, imports, PostCSS plugins, polyfill services), **feature detection**
     (`@supports`, `CSS.supports()`, `'X' in window`, `typeof X`, `if (navigator.x)`…), CSS that browsers
-    simply **ignore** (`scrollbar-color`, `::selection`…), or a **fallback** marked manually.
+    simply **ignore** (`scrollbar-color`, `::selection`…), or gaps marked as **handled** or **accepted** by hand.
 
   - what the **runtime dependencies** need: the packages imported by the code are audited too, recursively. The audit
     follows the module graph like a production browser bundler (`exports` conditions, `browser` field, `sideEffects`
@@ -45,7 +45,8 @@ caniuse.com tells you whether a feature is available *in general*.
   Git, compiled files, examples, and code importing Node.js modules. The files to scan are **shown for approval** first,
   and update as the exclusions are edited. In Chromium browsers a local folder is opened with `showDirectoryPicker()`,
   which reads `node_modules` only for the packages needed; others confirm the file count of the whole folder first.
-  False positives can be dismissed; everything runs in the browser (GitHub API, 2 requests per audit).
+  A menu on each feature corrects the audit (false positive, missed feature) or settles its gaps (handled, accepted), and survives
+  later audits. Everything runs in the browser (GitHub API, 2 requests per audit).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
 ## Development

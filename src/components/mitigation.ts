@@ -4,7 +4,8 @@ export const MITIGATION_LABEL: Record<Mitigation['type'], string> = {
   polyfill: 'polyfill',
   guard: 'feature detection',
   graceful: 'degrades gracefully',
-  manual: 'fallback',
+  manual: 'handled',
+  accepted: 'accepted',
 }
 
 /** One-line description of how the code copes with a feature */
@@ -20,7 +21,9 @@ export function describeMitigations(mitigations: Mitigation[]): string {
         case 'graceful':
           return 'ignored by browsers without support, the page still works'
         case 'manual':
-          return 'fallback marked manually'
+          return 'marked as handled by the code'
+        case 'accepted':
+          return 'does not work there, which you accepted'
       }
     })
     .join('; ')

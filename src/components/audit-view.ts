@@ -12,6 +12,7 @@ import { store, type AuditTab } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { browserUrl } from './browser-view'
+import { renderDecision } from './decision'
 import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
 import { whereFound, whereFoundText } from './occurrence'
@@ -494,7 +495,7 @@ export class AuditView extends Component {
     }
     list.push({
       severity: 'info',
-      html: 'Detection is heuristic: dismiss false positives in the Inventory tab, and add features the audit cannot see with ☆ in the feature list.',
+      html: 'Detection is heuristic: correct it with the menu of each feature, in the Inventory tab or on its page. It also tells that a gap is handled, or accepted.',
     })
     return list
   }
@@ -594,11 +595,7 @@ export class AuditView extends Component {
                   .join(' ')}</td>
               <td>${supportBadge(s)}</td>
               <td class="occ hide-sm">${whereFound(id) || '<span class="muted">—</span>'}</td>
-              <td class="actions">${
-                s.verdict !== 'supported' || (project.fallbacks ?? []).includes(id)
-                  ? `<button data-fallback="${esc(id)}" aria-pressed="${(project.fallbacks ?? []).includes(id)}" title="The code has a fallback for browsers without this feature (progressive enhancement)">${icon('shield')} Fallback</button>`
-                  : ''
-              }<button data-toggle="${esc(id)}" class="danger" title="${origin === 'manual' ? 'Remove from the inventory' : 'Dismiss: this is a false positive or not shipped to browsers'}">${icon(origin === 'manual' ? 'trash' : 'eyeOff')} ${origin === 'manual' ? 'Remove' : 'Dismiss'}</button></td>
+              <td class="actions">${renderDecision(id)}</td>
             </tr>`,
             )
             .join('')}</tbody>
@@ -730,7 +727,6 @@ export class AuditView extends Component {
       if (confirm('Remove the audit results? Features added manually are kept.')) store.setAudit(undefined)
     })
     this.on('click', '[data-toggle]', (_e, el) => store.toggleFeature(el.dataset.toggle!))
-    this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
     this.on('input', '#repo', (_e, el) => {
       this.sourceDraft = { project: store.project.id, text: (el as HTMLInputElement).value }
       this.$('#audit-label').textContent = this.auditLabel(this.sourceDraft.text)

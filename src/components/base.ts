@@ -1,5 +1,5 @@
 import sharedCss from '../styles/shared.css?inline'
-import { store } from '../state/store'
+import { store, type Decision } from '../state/store'
 
 const sharedSheet = new CSSStyleSheet()
 sharedSheet.replaceSync(sharedCss)
@@ -39,6 +39,7 @@ export abstract class Component extends HTMLElement {
     this.render()
     if (!this.wired) {
       this.wired = true
+      this.on('change', '[data-decision]', (_e, el) => store.decide(el.dataset.decision!, (el as HTMLSelectElement).value as Decision))
       this.wire()
     }
   }

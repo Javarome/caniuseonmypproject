@@ -92,7 +92,7 @@ export function computeReality(
           mitigatedHere.push(id)
           l = 'a'
         } else if (l === 'n') missing.push(id)
-        else if (l === 'a') partial.push(id)
+        else if (l === 'a') (mitigated.has(id) ? mitigatedHere : partial).push(id)
         if (RANK[l] > RANK[level]) level = l
       }
       const usage = agent.usage[i] ?? 0

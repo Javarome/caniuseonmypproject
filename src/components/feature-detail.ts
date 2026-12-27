@@ -3,6 +3,7 @@ import { esc, inlineMarkdown, percent } from '../util/html'
 import { loadPolyfillDirectory, type PolyfillDirectory } from '../data/solutions'
 import { Component } from './base'
 import { renderSolutions } from './browser-view'
+import { describeDecision, renderDecision } from './decision'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { occurrenceLink } from './occurrence'
@@ -73,15 +74,13 @@ export class FeatureDetail extends Component {
     }
     const s = store.support(id)
     const full = fullTableLink(id, f)
-    const used = store.inventory().includes(id)
-    const origin = store.origin(id)
     const finding = store.project.audit?.findings.find(f => f.feature === id)
     this.root.innerHTML = `
       <a class="button back" href="#/">${icon('arrowLeft')} All features</a>
       <header class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
-          <button id="star" aria-pressed="${used}">${used ? (origin === 'audit' ? '★ Detected in' : '★ Used by') : finding ? '☆ Restore to inventory of' : '☆ Add to inventory of'} ${esc(store.project.name)}</button>
+          ${renderDecision(id)}
         </div>
         <div class="top">
           <span>${supportBadge(s)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
@@ -89,15 +88,7 @@ export class FeatureDetail extends Component {
             Full support for <strong>${percent(s.supportedUsage, s.targetedUsage)}</strong> of targeted users
           </span>
         </div>
-        ${
-          used || !store.inventory().length
-            ? ''
-            : `<p class="desc small muted">${
-                finding
-                  ? `Detected by the audit but dismissed: ${esc(store.project.name)} is not checked against it.`
-                  : `Not used by ${esc(store.project.name)}, as far as ${store.project.audit ? 'the audit' : 'its inventory'} can tell: this support is what it would get by using it.`
-              }</p>`
-        }
+        ${describeDecision(id) ? `<p class="desc small muted">${esc(describeDecision(id))}</p>` : ''}
         ${renderTabs('info', 'About the feature', this.infoTabs(id, f, s), this.tabs.info)}
       </header>
 
@@ -215,7 +206,6 @@ export class FeatureDetail extends Component {
       this.tabs[group] = tab
       this.renderKeepingFocus()
     })
-    this.on('click', '#star', () => store.toggleFeature(this.getAttribute('feature')!))
   }
 
   protected listensTo: ('projects' | 'ui')[] = ['projects']

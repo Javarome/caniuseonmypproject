@@ -3,6 +3,7 @@ import { loadPolyfillDirectory, searchUrl, solutionsFor, type PolyfillDirectory,
 import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
+import { renderDecision } from './decision'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { whereFound } from './occurrence'
@@ -84,7 +85,7 @@ export class BrowserView extends Component {
       return found && `<br><span class="small muted where">${found}</span>`
     }
     const row = (id: string) => `<tr><td>${title(id)}${where(id)}</td><td>${renderSolutions(id, directory)}</td>
-      <td class="action"><button data-fallback="${esc(id)}" aria-pressed="false" title="The code works without this feature, or with a polyfill the audit does not see">${icon('shield')} Mark as handled</button></td></tr>`
+      <td class="action">${renderDecision(id)}</td></tr>`
 
     this.root.innerHTML = `
       ${back}
@@ -128,8 +129,8 @@ export class BrowserView extends Component {
       }
       ${
         v.mitigated.length
-          ? `<section class="card"><h3>Missing, but handled by the code</h3><table><tbody>${v.mitigated
-              .map(id => `<tr><td>${title(id)}${where(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${(project.fallbacks ?? []).includes(id) ? `<button data-fallback="${esc(id)}">${icon('undo')} Undo</button>` : ''}</td></tr>`)
+          ? `<section class="card"><h3>Missing, but handled or accepted</h3><table><tbody>${v.mitigated
+              .map(id => `<tr><td>${title(id)}${where(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${renderDecision(id)}</td></tr>`)
               .join('')}</tbody></table></section>`
           : ''
       }
@@ -141,7 +142,6 @@ export class BrowserView extends Component {
     this.on('change', '#version', (_e, el) => {
       location.hash = browserUrl(this.getAttribute('agent')!, (el as HTMLSelectElement).value)
     })
-    this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
     this.on('click', '#target', () => store.update({ query: editQuery(store.db, store.project.query, this.getAttribute('agent')!, true, this.getAttribute('version')!) }))
   }
 }
