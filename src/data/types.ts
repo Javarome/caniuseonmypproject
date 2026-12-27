@@ -36,6 +36,8 @@ export interface FeatureData {
   baseline?: { status: 'high' | 'low' | false; lowDate?: string; highDate?: string }
   /** MDN browser-compat-data keys of the feature (web-features only) */
   compat?: string[]
+  /** The same for caniuse features, from the web-features they match */
+  bcd?: string[]
 }
 
 export interface CaniuseDb {

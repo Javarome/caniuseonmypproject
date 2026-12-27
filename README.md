@@ -33,6 +33,12 @@ caniuse.com tells you whether a feature is available *in general*.
     read from the folder's `node_modules`, or from jsDelivr (never for private registries declared in `.npmrc` or the
     lockfile). Their JS syntax counts too, unless the build tool also transpiles dependencies.
 
+  The result shows, version by version, **where the code works**, targeted or not, and can turn it into targets. Targets in
+  which the code breaks are red in the target picker; each browser version has a page listing the **missing features and
+  the options to support it**: build plugins, polyfills or alternatives, merged from
+  [core-js](https://github.com/zloirock/core-js), [cssdb](https://github.com/csstools/cssdb), caniuse links and a curated
+  list, as no single directory exists.
+
   Everything is scanned by default (up to 2,000 files, styles and scripts first); each project can **exclude files** with
   `.gitignore`-like patterns, e.g. `*.html` for the thousands of pages of a static site, or
   `node_modules/name/` for a dependency that does not reach browsers. The files to scan are **shown for approval** first,

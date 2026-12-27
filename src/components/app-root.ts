@@ -3,6 +3,7 @@ import { esc } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import './audit-view'
+import './browser-view'
 import './feature-detail'
 import './feature-list'
 import './project-editor'
@@ -40,7 +41,7 @@ export class AppRoot extends Component {
   private renderNav() {
     const nav = this.root.querySelector('nav')
     if (!nav) return
-    const tab = this.route === 'audit' ? 'audit' : 'features'
+    const tab = /^(audit$|browser )/.test(this.route ?? '') ? 'audit' : 'features'
     nav.innerHTML = `
       <a href="#/" ${tab === 'features' ? 'aria-current="page"' : ''}>${icon('search')} Features</a>
       <a href="#/audit" ${tab === 'audit' ? 'aria-current="page"' : ''}>${icon('list')} Inventory &amp; audit <span class="count">${store.inventory().length}</span></a>`
@@ -83,7 +84,8 @@ export class AppRoot extends Component {
     const m = location.hash.match(/^#\/feature\/([^/?]+)/)
     const feature = m ? decodeURIComponent(m[1]!) : undefined
     const isAudit = location.hash.startsWith('#/audit')
-    const route = feature ?? (isAudit ? 'audit' : '')
+    const browser = location.hash.match(/^#\/browser\/([^/?]+)\/([^/?]+)/)?.slice(1).map(decodeURIComponent)
+    const route = feature ?? (isAudit ? 'audit' : browser ? `browser ${browser.join(' ')}` : '')
     if (route === this.route) return
     this.route = route
     store.setUi({ feature })
@@ -93,6 +95,13 @@ export class AppRoot extends Component {
       main.replaceChildren(document.createElement('ciu-audit-view'))
       window.scrollTo({ top: 0 })
       document.title = 'Inventory & audit — Can I use… on my project?'
+    } else if (browser) {
+      const view = document.createElement('ciu-browser-view')
+      view.setAttribute('agent', browser[0]!)
+      view.setAttribute('version', browser[1]!)
+      main.replaceChildren(view)
+      window.scrollTo({ top: 0 })
+      document.title = `${store.db.agents[browser[0]!]?.name ?? browser[0]} ${browser[1]} — Can I use… on my project?`
     } else if (feature) {
       const detail = document.createElement('ciu-feature-detail')
       detail.setAttribute('feature', feature)

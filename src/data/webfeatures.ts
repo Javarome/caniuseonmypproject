@@ -104,7 +104,9 @@ export function addWebFeatures(db: CaniuseDb, src: RawWebFeatures, engines: Reco
   db.memberOwners = Object.fromEntries([...owners].map(([name, ids]) => [name, ids.size]))
   for (const [id, f] of Object.entries(src.features)) {
     if (f.kind !== 'feature' || !f.status) continue
-    if (asArray(f.caniuse).some(c => db.features[c])) continue
+    const covered = asArray(f.caniuse).flatMap(c => db.features[c] ?? [])
+    for (const c of covered) c.bcd = [...(c.bcd ?? []), ...(f.compat_features ?? [])]
+    if (covered.length) continue
     const support = f.status.support
     const stats: FeatureData['stats'] = {}
     const fill = (agentId: string, isSupported: (version: string) => boolean) => {

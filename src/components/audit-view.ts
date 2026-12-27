@@ -1,15 +1,17 @@
 import { rulesFromDb } from '../audit/bcd-rules'
-import type { Finding, Occurrence } from '../audit/scan'
-import { computeReality, compareTargets } from '../audit/reality'
+import type { Occurrence } from '../audit/scan'
+import { compareTargets, workingQuery, workingRange, type AgentReality, type Reality } from '../audit/reality'
 import { excludePackageFilter } from '../audit/filter'
 import { folderSource } from '../audit/folder'
 import { extensionOf } from '../audit/scan'
 import { gitHubSource, localSource, parseGitHubUrl, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
+import { editQuery } from '../data/picker'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
 import type { AuditRecord, Target } from '../data/types'
-import { store } from '../state/store'
+import { store, type AuditTab } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
+import { browserUrl } from './browser-view'
 import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
 import { supportBadge } from './verdict'
@@ -33,7 +35,7 @@ export class AuditView extends Component {
     :host { display: flex; flex-direction: column; gap: 1rem; }
     .card { padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; }
     h2 { font-size: 1.25rem; }
-    h3 { font-size: 1.05rem; }
+    h3 { font-size: 1.05rem; overflow-wrap: anywhere; min-width: 0; }
     p { margin: 0; }
     form { display: flex; gap: 0.5rem; }
     form input { flex: 1; }
@@ -55,6 +57,21 @@ export class AuditView extends Component {
     .w-info { background: var(--surface-2); } .w-info .sev { background: var(--muted); color: var(--surface); }
     .w-ok { background: var(--y-soft); } .w-ok .sev { background: var(--y); color: var(--surface); }
     .warnings button { margin-top: 0.4rem; font-size: 0.8rem; }
+    .strip { display: flex; gap: 1px; min-width: 150px; height: 14px; margin-top: 0.2rem; }
+    .strip a { min-width: 4px; border-radius: 2px; }
+    .strip a:hover { filter: brightness(1.25); }
+    .strip .n, .key .n { background: var(--n); } .strip .a, .key .a { background: var(--a); } .strip .y, .key .y { background: var(--y); } .strip .u, .key .u { background: var(--u); opacity: 0.5; }
+    .strip a:not(.targeted) { opacity: 0.4; }
+    .strip .targeted, .key .targeted { box-shadow: 0 3px 0 var(--surface), 0 5px 0 var(--text); }
+    .key { display: inline-flex; gap: 0.35em; align-items: center; color: var(--muted); font-size: 0.78rem; } .key i { width: 12px; height: 10px; border-radius: 2px; }
+    .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-weight: 600; font-size: 0.9rem; padding: 0.5rem 0.75rem; }
+    .tabs button:hover { color: var(--text); }
+    .tabs button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
+    .tabs button:focus-visible { outline-offset: -2px; }
+    .tabs .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
+    .tabs .count.bad { background: var(--n-soft); color: var(--n); }
+    .panel { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
     .stat { background: var(--surface-2); border-radius: 6px; padding: 0.75rem 0.9rem; }
     .stat strong { display: block; font-size: 1.7rem; line-height: 1.2; }
@@ -80,13 +97,11 @@ export class AuditView extends Component {
     @media (max-width: 640px) { .hide-sm { display: none; } }
   `
 
-  protected listensTo: ('projects' | 'ui')[] = ['projects']
+  protected listensTo: ('projects' | 'ui')[] = ['projects', 'ui']
 
   private running = false
   private progress?: Progress
   private error = ''
-  /** Count JS syntax features in the reality check (undefined: automatic) */
-  private includeSyntax?: boolean
   private includeDependencies = true
   /** Exclusions being typed, saved in the project when the audit starts */
   private excludeDraft?: { project: string; text: string }
@@ -145,8 +160,7 @@ export class AuditView extends Component {
         <div class="progress" aria-live="polite">${this.renderProgress()}</div>
         ${this.error ? `<p class="error" role="alert">${esc(this.error)}</p>` : ''}
       </section>
-      ${this.renderReport()}
-      ${this.renderInventory()}
+      ${this.renderResult()}
     `
   }
 
@@ -215,53 +229,67 @@ export class AuditView extends Component {
     if (el) el.innerHTML = this.renderProgress()
   }
 
-  /** Features taken into account to check the code against the targets */
-  private checkedFeatures(): { ids: string[]; syntaxSkipped: string[] } {
-    const audit = store.project.audit
-    const inventory = store.inventory()
-    const transpiled = !!audit?.tooling.transpilers.length
-    if (!audit || (this.includeSyntax ?? !transpiled)) return { ids: inventory, syntaxSkipped: [] }
-    // Most bundlers leave the syntax of dependencies as published
-    const inDependencies = (f: Finding) => !!f.packages && !audit.tooling.dependencyTranspilers?.length
-    const syntax = new Set(audit.findings.filter(f => f.kind === 'syntax' && (this.includeSyntax === false || !inDependencies(f))).map(f => f.feature))
-    // A feature also added manually is always checked
-    const skipped = inventory.filter(id => syntax.has(id) && store.origin(id) === 'audit')
-    return { ids: inventory.filter(id => !skipped.includes(id)), syntaxSkipped: skipped }
-  }
-
-  private renderReport(): string {
+  /** The audit result, in tabs so that no part goes unnoticed below the others */
+  private renderResult(): string {
     const project = store.project
     const audit = project.audit
     const { targets, error } = store.targets
     const inventory = store.inventory()
-    if (!audit && !inventory.length) return ''
-    if (error || !targets.length) {
-      return `<section class="card"><p class="error">Define valid browser targets for the project to compare them with its code.</p></section>`
-    }
-    const { ids, syntaxSkipped } = this.checkedFeatures()
-    const prefixerUsed = !!audit?.tooling.prefixers.length
-    const mitigated = new Set(ids.filter(id => store.mitigations(id).length))
-    const reality = computeReality(store.db, ids, targets, prefixerUsed, mitigated)
-    const warnings = this.warnings(targets, ids, syntaxSkipped, reality)
-    const workingShare = reality.declaredUsage ? reality.declaredWorkingUsage / reality.declaredUsage : 1
-    const rows = reality.agents.filter(a => a.versions.some(v => v.targeted))
-    const title = (id: string) => store.db.features[id]?.title ?? id
-
+    if (!audit && !inventory.length) return `<section class="card">${this.renderInventory()}</section>`
+    const invalid = !!error || !targets.length
+    const { ids, syntaxSkipped } = store.checkedFeatures()
+    const reality = store.reality
+    const warnings = invalid ? [] : this.warnings(targets, ids, syntaxSkipped, reality)
+    const noTargets = '<p class="error">Define valid browser targets for the project to compare them with its code.</p>'
+    const problems = warnings.filter(w => w.severity === 'error' || w.severity === 'warn').length
+    const broken = reality.agents.filter(a => a.broken.length).length
+    const packages = audit?.dependencies?.packages.length ?? 0
+    const tabs: { id: AuditTab; label: string; count?: string; bad?: boolean; html: string }[] = [
+      { id: 'reality', label: 'Objective vs reality', count: broken ? `${broken} browser${broken > 1 ? 's' : ''} ✗` : '', bad: true, html: invalid ? noTargets : this.renderReality(reality, syntaxSkipped) },
+      {
+        id: 'findings',
+        label: 'Findings',
+        count: problems ? String(problems) : '',
+        bad: warnings.some(w => w.severity === 'error'),
+        html: invalid
+          ? noTargets
+          : `<ul class="warnings">${warnings.map(w => `<li class="w-${w.severity}"><span class="sev" aria-hidden="true">${SEVERITY_ICON[w.severity]}</span><div>${w.html}</div></li>`).join('')}</ul>`,
+      },
+      ...(packages ? [{ id: 'dependencies' as const, label: 'Dependencies', count: String(packages), html: this.renderDependencies(ids) }] : []),
+      { id: 'inventory', label: 'Inventory', count: String(inventory.length), html: this.renderInventory() },
+    ]
+    const current = tabs.find(t => t.id === store.ui.auditTab) ?? tabs[0]!
     return `
-      <section class="card">
+      <section class="card result">
         <div class="head">
-          <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : 'Inventory check'}</h3>
+          <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : `Inventory of ${esc(project.name)}`}</h3>
           ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.excluded ? ` (${audit.excluded} excluded)` : ''}${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected</span>` : ''}
         </div>
-        <ul class="warnings">${warnings.map(w => `<li class="w-${w.severity}"><span class="sev" aria-hidden="true">${SEVERITY_ICON[w.severity]}</span><div>${w.html}</div></li>`).join('')}</ul>
+        <div class="tabs" role="tablist" aria-label="Audit result">${tabs
+          .map(
+            t =>
+              `<button role="tab" id="tab-${t.id}" data-tab="${t.id}" aria-selected="${t === current}" aria-controls="tabpanel" ${t === current ? '' : 'tabindex="-1"'}>${esc(t.label)}${t.count ? ` <span class="count ${t.bad ? 'bad' : ''}">${esc(t.count)}</span>` : ''}</button>`,
+          )
+          .join('')}</div>
+        <div role="tabpanel" id="tabpanel" class="panel" aria-labelledby="tab-${current.id}">${current.html}</div>
       </section>
+    `
+  }
 
-      <section class="card">
-        <h3>Objective vs reality</h3>
+  private renderReality(reality: Reality, syntaxSkipped: string[]): string {
+    const project = store.project
+    const audit = project.audit
+    const workingShare = reality.declaredUsage ? reality.declaredWorkingUsage / reality.declaredUsage : 1
+    const isTargeted = (a: AgentReality) => a.versions.some(v => v.targeted)
+    const usageOf = (a: AgentReality) => a.versions.reduce((sum, v) => sum + v.usage, 0)
+    const rows = [...reality.agents.filter(isTargeted), ...reality.agents.filter(a => !isTargeted(a) && usageOf(a) > 0)]
+    const runsOn = workingQuery(store.db, reality)
+    const title = (id: string) => store.db.features[id]?.title ?? id
+    return `
         <div class="stats">
           <div class="stat"><strong>${percent(reality.declaredUsage, 100)}</strong><span>of users are in the declared targets (objective)</span></div>
           <div class="stat ${workingShare < 0.9995 ? 'bad' : 'good'}"><strong>${percent(reality.declaredWorkingUsage, 100)}</strong><span>of users are in targets where the code works: ${percent(reality.declaredWorkingUsage, reality.declaredUsage)} of the objective (${percent(reality.declaredFullUsage, reality.declaredUsage)} with full support of every feature)</span></div>
-          <div class="stat"><strong>${percent(reality.worksUsage, 100)}</strong><span>of all users can run the code, targeted or not (${percent(reality.worksFullUsage, 100)} with full support)</span></div>
+          <div class="stat"><strong>${percent(reality.worksUsage, 100)}</strong><span>of all users can run the code, targeted or not (${percent(reality.worksFullUsage, 100)} with full support${reality.unverifiedUsage > 0.05 ? `; ${percent(reality.unverifiedUsage, 100)} use browsers without data on some features` : ''})</span></div>
         </div>
         ${
           audit?.findings.some(f => f.kind === 'syntax')
@@ -272,11 +300,10 @@ export class AuditView extends Component {
             : ''
         }
         <table>
-          <thead><tr><th>Browser</th><th class="hide-sm">Targeted versions</th><th>Code works from</th><th>Gaps in targeted versions</th></tr></thead>
+          <thead><tr><th>Browser</th><th class="hide-sm">Versions, oldest to latest</th><th>Code works from</th><th>Gaps in targeted versions</th></tr></thead>
           <tbody>${rows
             .map(a => {
               const agent = store.db.agents[a.agent]!
-              const targetedVersions = a.versions.filter(v => v.targeted).map(v => v.version)
               const missing = [...new Set(a.broken.flatMap(v => v.missing))]
               const partialFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.partial))].filter(id => !missing.includes(id))
               const mitigatedFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.mitigated))]
@@ -286,30 +313,64 @@ export class AuditView extends Component {
                 ...mitigatedFeatures.map(id => `<a class="chip mitigated" href="#/feature/${esc(id)}" title="Not supported, but ${esc(describeMitigations(store.mitigations(id)))}">✓ ${esc(title(id))}</a>`),
               ]
               const gap = a.broken.length
-                ? `<span class="chip l-n">${esc(formatVersions(agent.versions, a.broken.map(v => v.version)))}</span>`
+                ? `<a class="chip l-n" href="${browserUrl(a.agent, a.broken[0]!.version)}" title="See what is missing, and how to support them">✗ ${esc(formatVersions(agent.versions, a.broken.map(v => v.version)))} →</a>`
                 : ''
               const partial = a.degraded.length
                 ? `<span class="chip l-a" title="Partial support">${esc(formatVersions(agent.versions, a.degraded.map(v => v.version)))}</span>`
                 : ''
               return `<tr>
-                <td><strong>${esc(agent.name)}</strong></td>
-                <td class="versions hide-sm">${esc(formatVersions(agent.versions, targetedVersions))}</td>
-                <td>${a.worksFrom ? `${esc(agent.abbr)} ${esc(a.worksFrom)}` : '<span class="muted">—</span>'}</td>
+                <td><strong>${esc(agent.name)}</strong><br><span class="small muted">${percent(usageOf(a), 100)} of users</span></td>
+                <td class="hide-sm">${this.renderStrip(a)}</td>
+                <td>${a.worksFrom && a.versions.at(-1)?.unknown.length ? '<span class="muted" title="No support data for some features">Unknown</span>' : a.worksFrom ? esc(a.worksFrom) : '<span class="muted">No version</span>'}</td>
                 <td>${
-                  gap || partial
-                    ? `<div class="chips">${gap}${partial}</div><div class="chips" style="margin-top:.3rem">${featureChips.slice(0, 6).join('')}${featureChips.length > 6 ? `<span class="chip muted">+${featureChips.length - 6}</span>` : ''}</div>`
+                  !isTargeted(a)
+                    ? this.renderUntargeted(a)
+                    : gap || partial
+                    ? `<div class="chips">${gap}${partial}</div><div class="chips" style="margin-top:.3rem">${featureChips.slice(0, 6).join('')}${featureChips.length > 6 ? `<a class="chip" href="${browserUrl(a.agent, (a.broken[0] ?? a.degraded[0])!.version)}">+${featureChips.length - 6}</a>` : ''}</div>`
                     : '<span class="chip l-y">✓ all</span>'
                 }</td>
               </tr>`
             })
             .join('')}</tbody>
         </table>
-      </section>
-      ${this.renderDependencies(ids)}
+        <div class="row small">
+          <span class="key"><i class="n"></i> breaks</span><span class="key"><i class="a"></i> works partially, or with fallbacks</span><span class="key"><i class="y"></i> works</span><span class="key"><i class="u"></i> unknown</span><span class="key"><i class="y targeted"></i> underlined: targeted</span>
+        </div>
+        ${runsOn && runsOn !== project.query ? `<div class="row"><button data-query="${esc(runsOn)}" title="${esc(runsOn)}">${icon('download')} Target every browser where the code works</button><span class="small muted">Replaces the project's current targets.</span></div>` : ''}
     `
   }
 
-  private warnings(targets: Target[], ids: string[], syntaxSkipped: string[], reality: ReturnType<typeof computeReality>): Warning[] {
+  /** Versions of a browser as a bar, telling where the code works and what is targeted */
+  private renderStrip(a: AgentReality): string {
+    const all = store.db.agents[a.agent]!.versions
+    const levelOf = (v: AgentReality['versions'][number]) => (v.level !== 'n' && v.unknown.length ? 'u' : v.level)
+    const label = { n: 'breaks', a: 'works partially, or with fallbacks', y: 'works', u: 'no data on some features' }
+    const runs: AgentReality['versions'][] = []
+    for (const v of a.versions) {
+      const last = runs.at(-1)?.[0]
+      if (last && levelOf(last) === levelOf(v) && last.targeted === v.targeted) runs.at(-1)!.push(v)
+      else runs.push([v])
+    }
+    return `<div class="strip">${runs
+      .map(run => {
+        const v = run.at(-1)!
+        const text = `${formatVersions(all, run.map(x => x.version))}: ${label[levelOf(v)]}${v.targeted ? ', targeted' : ''} — ${percent(run.reduce((sum, x) => sum + x.usage, 0), 100)} of users`
+        return `<a class="${levelOf(v)}${v.targeted ? ' targeted' : ''}" style="flex-grow:${run.length}" href="${browserUrl(a.agent, v.version)}" title="${esc(text)}" aria-label="${esc(text)}"></a>`
+      })
+      .join('')}</div>`
+  }
+
+  private renderUntargeted(a: AgentReality): string {
+    const range = workingRange(a)
+    const latest = a.versions.at(-1)!
+    return `<div class="chips"><span class="chip l-u">Not targeted</span>${
+      range.length
+        ? `<button class="small" data-target="${esc(a.agent)}" data-from="${esc(range[0]!.version)}" title="Used by ${percent(range.reduce((sum, v) => sum + v.usage, 0), 100)} of users">${icon('plus')} Target${range.length > 1 ? ` ≥ ${esc(range[0]!.version)}` : ''}</button>`
+        : `<a class="chip" href="${browserUrl(a.agent, latest.version)}">${latest.missing.length ? 'What is missing →' : 'Details →'}</a>`
+    }</div>`
+  }
+
+  private warnings(targets: Target[], ids: string[], syntaxSkipped: string[], reality: Reality): Warning[] {
     const project = store.project
     const audit = project.audit
     const db = store.db
@@ -355,7 +416,8 @@ export class AuditView extends Component {
         severity: 'error',
         html: `<strong>${broken.length} targeted browser version${broken.length > 1 ? 's' : ''}</strong> (${percent(broken.reduce((s, v) => s + v.usage, 0), 100)} of users) do not support
           ${blockers.length} feature${blockers.length > 1 ? 's' : ''}: ${blockers.map(title).join(', ')}.
-          Remove these versions from the targets, or make sure the code has fallbacks (progressive enhancement) or polyfills${audit?.tooling.polyfills.length ? ` (the code uses ${esc(audit.tooling.polyfills.join(', '))}: check they cover these)` : ''}.`,
+          <br>These are, in red in the browser targets: ${reality.agents.filter(a => a.broken.length).map(a => `<a href="${browserUrl(a.agent, a.broken[0]!.version)}">${esc(db.agents[a.agent]!.name)} ${esc(formatVersions(db.agents[a.agent]!.versions, a.broken.map(v => v.version)))}</a>`).join(', ')}.
+          <br>Open a browser to see how to support it, remove these versions from the targets, or make sure the code has fallbacks (progressive enhancement) or polyfills${audit?.tooling.polyfills.length ? ` (the code uses ${esc(audit.tooling.polyfills.join(', '))}: check they cover these)` : ''}.`,
       })
     }
     // Unsupported features the code copes with
@@ -399,7 +461,7 @@ export class AuditView extends Component {
     }
     list.push({
       severity: 'info',
-      html: 'Detection is heuristic: dismiss false positives in the inventory below, and add features the audit cannot see with ☆ in the feature list.',
+      html: 'Detection is heuristic: dismiss false positives in the Inventory tab, and add features the audit cannot see with ☆ in the feature list.',
     })
     return list
   }
@@ -422,7 +484,7 @@ export class AuditView extends Component {
     if (notImported.length) {
       list.push({ severity: 'info', html: `Declared as runtime dependencies but not imported by the scanned sources, hence not audited: ${notImported.map(n => `<code>${esc(n)}</code>`).join(', ')}.` })
     }
-    if (tooling.transpilers.length && !tooling.dependencyTranspilers?.length && this.includeSyntax === undefined && findings.some(f => f.kind === 'syntax' && f.packages)) {
+    if (tooling.transpilers.length && !tooling.dependencyTranspilers?.length && store.includeSyntax === undefined && findings.some(f => f.kind === 'syntax' && f.packages)) {
       list.push({ severity: 'info', html: `JavaScript syntax used by dependencies is counted, since ${esc(tooling.transpilers.join(', '))} usually leave${tooling.transpilers.length > 1 ? '' : 's'} their code as published.` })
     }
     return list
@@ -461,12 +523,11 @@ export class AuditView extends Component {
     const withGaps = rows.filter(r => r.gaps.length)
     const others = rows.filter(r => !r.gaps.length)
     return `
-      <section class="card">
         <h3>Runtime dependencies (${packages.length})</h3>
         <p class="small muted">Packages reached from the imports of the code, counting only the files a browser bundle would include.</p>
         ${withGaps.length ? table(withGaps) : ''}
         ${others.length ? `<details ${withGaps.length ? '' : 'open'}><summary>${others.length} package${others.length > 1 ? 's' : ''} without gaps</summary>${table(others)}</details>` : ''}
-      </section>`
+    `
   }
 
   private renderInventory(): string {
@@ -485,7 +546,6 @@ export class AuditView extends Component {
       return href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`
     }
     return `
-      <section class="card">
         <div class="head">
           <h3>Inventory of ${esc(project.name)} (${inventory.length})</h3>
           <a href="#/" class="small">${icon('plus')} Add features manually</a>
@@ -526,7 +586,6 @@ export class AuditView extends Component {
               .join('')}</tbody></table></details>`
             : ''
         }
-      </section>
     `
   }
 
@@ -589,7 +648,8 @@ export class AuditView extends Component {
         rulesFromDb(store.db),
         { dependencies: this.includeDependencies, exclude },
       )
-      this.includeSyntax = undefined
+      store.includeSyntax = undefined
+      store.ui.auditTab = 'reality'
       this.sourceDraft = undefined
       store.setAudit({
         source: source.label,
@@ -663,9 +723,20 @@ export class AuditView extends Component {
       this.updatePreview()
     })
     this.on('change', '#include-syntax', (_e, el) => {
-      this.includeSyntax = (el as HTMLInputElement).checked
-      this.renderKeepingFocus()
+      store.setIncludeSyntax((el as HTMLInputElement).checked)
     })
+    this.on('click', '[data-tab]', (_e, el) => store.setUi({ auditTab: el.dataset.tab as AuditTab }))
+    this.on('keydown', '[data-tab]', (e, el) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+      if (!step) return
+      e.preventDefault()
+      const tabs = [...this.root.querySelectorAll<HTMLElement>('[data-tab]')]
+      const next = tabs[(tabs.indexOf(el) + step + tabs.length) % tabs.length]!
+      store.setUi({ auditTab: next.dataset.tab as AuditTab })
+      this.$(`#${next.id}`).focus()
+    })
+    this.on('click', '[data-query]', (_e, el) => store.update({ query: el.dataset.query! }))
+    this.on('click', '[data-target]', (_e, el) => store.update({ query: editQuery(store.db, store.project.query, el.dataset.target!, true, el.dataset.from) }))
     this.on('click', '#use-code-query', () => {
       const query = store.project.audit?.declaredQuery
       if (query) store.update({ query })

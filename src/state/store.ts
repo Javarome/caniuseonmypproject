@@ -1,6 +1,7 @@
 import { featureSupport, type FeatureSupport, type Verdict } from '../data/support'
 import { resolveQuery, type Resolution } from '../data/targets'
-import type { Mitigation } from '../audit/scan'
+import { computeReality, type Reality } from '../audit/reality'
+import type { Finding, Mitigation } from '../audit/scan'
 import type { AuditRecord, CaniuseDb, Project } from '../data/types'
 
 const STORAGE_KEY = 'caniuseonmyproject:v1'
@@ -8,7 +9,11 @@ const LEGACY_KEY = 'projects'
 
 export type VerdictFilter = Verdict | 'all'
 
+/** Tabs of the audit result */
+export type AuditTab = 'reality' | 'findings' | 'dependencies' | 'inventory'
+
 export interface UiState {
+  auditTab: AuditTab
   search: string
   verdict: VerdictFilter
   category: string
@@ -61,7 +66,7 @@ export class Store extends EventTarget {
   db!: CaniuseDb
   projects: Project[] = []
   activeId?: string
-  ui: UiState = { search: '', verdict: 'all', category: '', onlyUsed: false, sort: 'relevance' }
+  ui: UiState = { auditTab: 'reality', search: '', verdict: 'all', category: '', onlyUsed: false, sort: 'relevance' }
 
   private resolution?: { query: string; result: Resolution }
   private supportCache = new Map<string, FeatureSupport>()
@@ -117,6 +122,7 @@ export class Store extends EventTarget {
   }
 
   select(id: string) {
+    if (id !== this.activeId) this.includeSyntax = undefined
     this.activeId = id
     this.save()
     this.emit('projects')
@@ -250,6 +256,40 @@ export class Store extends EventTarget {
       this.supportCache.set(featureId, s)
     }
     return s
+  }
+
+  /** Count JS syntax features in the reality check (undefined: automatic) */
+  includeSyntax?: boolean
+
+  setIncludeSyntax(on: boolean | undefined) {
+    this.includeSyntax = on
+    this.emit('projects')
+  }
+
+  /** Features taken into account to check the code against the targets */
+  checkedFeatures(): { ids: string[]; syntaxSkipped: string[] } {
+    const audit = this.project.audit
+    const inventory = this.inventory()
+    const transpiled = !!audit?.tooling.transpilers.length
+    if (!audit || (this.includeSyntax ?? !transpiled)) return { ids: inventory, syntaxSkipped: [] }
+    // Most bundlers leave the syntax of dependencies as published
+    const inDependencies = (f: Finding) => !!f.packages && !audit.tooling.dependencyTranspilers?.length
+    const syntax = new Set(audit.findings.filter(f => f.kind === 'syntax' && (this.includeSyntax === false || !inDependencies(f))).map(f => f.feature))
+    // A feature also added manually is always checked
+    const skipped = inventory.filter(id => syntax.has(id) && this.origin(id) === 'audit')
+    return { ids: inventory.filter(id => !skipped.includes(id)), syntaxSkipped: skipped }
+  }
+
+  private realityCache?: { key: string; result: Reality }
+
+  /** Where the project's code works, compared with its targets */
+  get reality(): Reality {
+    const { ids } = this.checkedFeatures()
+    const mitigated = ids.filter(id => this.mitigations(id).length)
+    const prefixerUsed = !!this.project.audit?.tooling.prefixers.length
+    const key = JSON.stringify([this.project.query, ids, mitigated, prefixerUsed])
+    if (this.realityCache?.key !== key) this.realityCache = { key, result: computeReality(this.db, ids, this.targets.targets, prefixerUsed, new Set(mitigated)) }
+    return this.realityCache.result
   }
 
   // ---- UI ----

@@ -1,6 +1,8 @@
 import { store } from '../state/store'
 import { esc, inlineMarkdown, percent } from '../util/html'
+import { loadPolyfillDirectory, type PolyfillDirectory } from '../data/solutions'
 import { Component } from './base'
+import { renderSolutions } from './browser-view'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { baselineLabel, fullTableLink } from './source'
@@ -36,6 +38,17 @@ export class FeatureDetail extends Component {
     .legend { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.75rem; font-size: 0.75rem; }
     @media (max-width: 640px) { .since-col { display: none; } }
   `
+
+  private directory?: PolyfillDirectory
+
+  connectedCallback() {
+    super.connectedCallback()
+    if (this.directory) return
+    loadPolyfillDirectory().then(d => {
+      this.directory = d
+      if (this.isConnected) this.renderKeepingFocus()
+    })
+  }
 
   static observedAttributes = ['feature']
 
@@ -112,6 +125,7 @@ export class FeatureDetail extends Component {
         }
       </section>
 
+      ${s.verdict === 'unsupported' ? `<section class="card"><h3>Options where it is not supported</h3>${renderSolutions(id, this.directory)}</section>` : ''}
       ${
         finding && origin
           ? `<section class="card"><h3>Found in ${finding.onlyInPackages ? `the dependencies of ${esc(store.project.name)}` : `${esc(store.project.name)}'s code${finding.packages ? ' and dependencies' : ''}`}</h3>

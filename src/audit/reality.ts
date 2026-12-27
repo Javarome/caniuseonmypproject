@@ -1,4 +1,5 @@
 import { parseFlags, rawFlagsAt, type Level } from '../data/support'
+import { isSingleVersion } from '../data/picker'
 import type { CaniuseDb, Target } from '../data/types'
 
 export interface VersionReality {
@@ -12,6 +13,8 @@ export interface VersionReality {
   partial: string[]
   /** Features not supported in this version, but polyfilled, feature-detected or degrading gracefully */
   mitigated: string[]
+  /** Features without support data in this browser */
+  unknown: string[]
 }
 
 export interface AgentReality {
@@ -36,6 +39,8 @@ export interface Reality {
   declaredFullUsage: number
   /** Global usage (%) of all browser versions where the code works (full or partial support) */
   worksUsage: number
+  /** Part of worksUsage in browsers without data about some features */
+  unverifiedUsage: number
   /** Global usage (%) of all browser versions where every feature is fully supported */
   worksFullUsage: number
 }
@@ -60,6 +65,7 @@ export function computeReality(
   let declaredWorkingUsage = 0
   let declaredFullUsage = 0
   let worksUsage = 0
+  let unverifiedUsage = 0
   let worksFullUsage = 0
 
   for (const [agentId, agent] of Object.entries(db.agents)) {
@@ -70,6 +76,7 @@ export function computeReality(
       const missing: string[] = []
       const partial: string[] = []
       const mitigatedHere: string[] = []
+      const unknown: string[] = []
       for (const id of features) {
         const feature = db.features[id]
         if (!feature) continue
@@ -77,7 +84,10 @@ export function computeReality(
         let l = flags.level
         if (l === 'y' && flags.prefix && !prefixerUsed) l = 'a'
         // Unknown support is not counted as a blocker
-        if (l === 'u') continue
+        if (l === 'u') {
+          unknown.push(id)
+          continue
+        }
         if (l === 'n' && mitigated.has(id)) {
           mitigatedHere.push(id)
           l = 'a'
@@ -87,9 +97,10 @@ export function computeReality(
       }
       const usage = agent.usage[i] ?? 0
       const isTargeted = targeted.has(`${agentId} ${version}`)
-      versions.push({ version, level, usage, targeted: isTargeted, missing, partial, mitigated: mitigatedHere })
+      versions.push({ version, level, usage, targeted: isTargeted, missing, partial, mitigated: mitigatedHere, unknown })
       const works = level === 'y' || level === 'a'
       if (works) worksUsage += usage
+      if (works && unknown.length) unverifiedUsage += usage
       if (level === 'y') worksFullUsage += usage
       if (isTargeted) {
         declaredUsage += usage
@@ -107,7 +118,26 @@ export function computeReality(
       degraded: versions.filter(v => v.targeted && v.level === 'a'),
     })
   }
-  return { agents, declaredUsage, declaredWorkingUsage, declaredFullUsage, worksUsage, worksFullUsage }
+  return { agents, declaredUsage, declaredWorkingUsage, declaredFullUsage, worksUsage, unverifiedUsage, worksFullUsage }
+}
+
+/** Versions in which the code works up to the latest release, if it does and every feature has support data */
+export function workingRange(agent: AgentReality): VersionReality[] {
+  const range = agent.worksFrom === undefined ? [] : agent.versions.slice(agent.versions.findIndex(v => v.version === agent.worksFrom))
+  return range.some(v => v.unknown.length) ? [] : range
+}
+
+/** Browserslist query targeting all the browsers in use where the code works */
+export function workingQuery(db: CaniuseDb, reality: Reality): string {
+  return reality.agents
+    .flatMap(a => {
+      const range = workingRange(a)
+      if (!range.some(v => v.usage > 0)) return []
+      if (a.agent === 'op_mini') return 'op_mini all'
+      if (isSingleVersion(db, a.agent)) return `last 1 ${a.agent} version`
+      return `${a.agent} >= ${range[0]!.version.split('-')[0]}`
+    })
+    .join(', ')
 }
 
 /** Differences between two sets of targets */

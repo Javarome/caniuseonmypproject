@@ -1,5 +1,7 @@
 import { editQuery, isContinuous, isOsPicked, isSingleVersion, OPERATING_SYSTEMS, picksFromTargets, PLATFORMS, releasedVersions, toggleOs } from '../data/picker'
 import { extractQuery, formatVersions, PRESETS } from '../data/targets'
+import { workingQuery } from '../audit/reality'
+import { browserUrl } from './browser-view'
 import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
@@ -62,6 +64,11 @@ export class ProjectEditor extends FlashingComponent {
     li .fixed { font-size: 0.78rem; color: var(--muted); }
     li .pct { text-align: right; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     li .versions { grid-column: 1 / 4; font-family: var(--mono); font-size: 0.72rem; color: var(--a); padding-left: 1.6em; overflow-wrap: anywhere; }
+    li.broken label, li.broken select { color: var(--n); }
+    li.broken select { border-color: var(--n); }
+    li .gap { grid-column: 1 / 4; font-size: 0.75rem; color: var(--n); padding-left: 1.6em; overflow-wrap: anywhere; }
+    a.verdict { font-size: 0.82rem; margin-top: -0.4rem; }
+    a.verdict.bad { color: var(--n); }
     .none { font-size: 0.82rem; color: var(--muted); margin: 0; }
     textarea { font-family: var(--mono); font-size: 0.82rem; resize: vertical; min-height: 4em; }
   `
@@ -85,6 +92,12 @@ export class ProjectEditor extends FlashingComponent {
       const released = a.released[a.versions.indexOf(version)]
       return released ? ` (${new Date(released * 1000).getFullYear()})` : ''
     }
+    const checked = store.checkedFeatures().ids.length
+    const reality = checked ? store.reality : undefined
+    const realityOf = new Map(reality?.agents.map(a => [a.agent, a]))
+    const brokenUsage = reality ? reality.declaredUsage - reality.declaredWorkingUsage : 0
+    const brokenCount = reality?.agents.reduce((sum, a) => sum + a.broken.length, 0) ?? 0
+    const runsOn = reality ? workingQuery(db, reality) : ''
     const terms = this.search.toLowerCase().trim().split(/\s+/).filter(Boolean)
     const matches = (...texts: string[]) => !terms.length || terms.every(t => texts.some(x => x.toLowerCase().includes(t)))
     const oses = OPERATING_SYSTEMS.filter(os => matches(os.label, os.id))
@@ -113,10 +126,18 @@ export class ProjectEditor extends FlashingComponent {
           <span><h3>Browser targets</h3><span class="small muted">${targets.length} versions of ${browsers} browsers</span></span>
           <span title="Share of global users browsing with one of these versions"><strong>${percent(total, 100)}</strong> <span class="small muted">of users</span></span>
         </div>
+        ${
+          reality && targets.length
+            ? brokenCount
+              ? `<a class="verdict bad" href="#/audit">✗ The code breaks in ${brokenCount} of them (${percent(brokenUsage, total)} of targeted users), in red below</a>`
+              : '<a class="verdict" href="#/audit">✓ The code works in all of them</a>'
+            : ''
+        }
         <div>
           <p class="sub">Presets</p>
           <div class="chips">
             ${PRESETS.map(p => `<button data-preset="${esc(p.query)}" aria-pressed="${p.query === project.query}" title="${esc(p.query)}">${esc(p.label)}</button>`).join('')}
+            ${runsOn ? `<button data-preset="${esc(runsOn)}" aria-pressed="${runsOn === project.query}" title="All the browser versions supporting the features of the inventory: ${esc(runsOn)}">Where the code works (${percent(reality!.worksUsage - reality!.unverifiedUsage, 100)})</button>` : ''}
           </div>
         </div>
         <input type="search" id="target-search" class="search" placeholder="Find an OS or a browser (e.g. android, safari)" value="${esc(this.search)}" autocomplete="off" aria-label="Find an operating system or a browser">
@@ -149,7 +170,10 @@ export class ProjectEditor extends FlashingComponent {
                   .filter(t => t.agent === agent)
                   .map(t => t.version)
                   .sort((x, y) => a.versions.indexOf(x) - a.versions.indexOf(y))
-                return `<li class="${on ? '' : 'off'}">
+                const broken = realityOf.get(agent)?.broken ?? []
+                const breaks = new Set(realityOf.get(agent)?.versions.filter(v => v.level === 'n').map(v => v.version))
+                const missing = new Set(broken.flatMap(v => v.missing)).size
+                return `<li class="${on ? (broken.length ? 'broken' : '') : 'off'}">
                   <label><input type="checkbox" data-agent="${agent}" ${on ? 'checked' : ''}> ${esc(a.name)}</label>
                   ${
                     isSingleVersion(db, agent)
@@ -157,12 +181,13 @@ export class ProjectEditor extends FlashingComponent {
                       : on
                         ? `<select data-from="${agent}" aria-label="Minimum ${esc(a.name)} version">${[...releasedVersions(db, agent)]
                             .reverse()
-                            .map(v => `<option value="${esc(v)}" ${v === from ? 'selected' : ''}>≥ ${esc(v)}${esc(year(agent, v))}</option>`)
+                            .map(v => `<option value="${esc(v)}" ${v === from ? 'selected' : ''}>≥ ${esc(v)}${esc(year(agent, v))}${breaks.has(v) ? ' ✗' : ''}</option>`)
                             .join('')}</select>`
                         : '<span></span>'
                   }
                   <span class="pct">${on ? percent(usageOf(agent), 100) : ''}</span>
                   ${on && !isContinuous(db, agent, targets) ? `<span class="versions" title="The query skips some versions in this range">${esc(formatVersions(a.versions, targeted))}</span>` : ''}
+                  ${broken.length ? `<a class="gap" href="${browserUrl(agent, broken[0]!.version)}" title="See what is missing, and how to support them">✗ ${isSingleVersion(db, agent) ? '' : `${esc(formatVersions(a.versions, broken.map(v => v.version)))}: `}${missing} feature${missing > 1 ? 's' : ''} missing →</a>` : ''}
                 </li>`
               })
               .join('')}</ul>
@@ -244,6 +269,8 @@ export class ProjectEditor extends FlashingComponent {
       const agents = new Set([...before.keys(), ...after.keys()])
       this.edit([...agents].filter(a => before.has(a) !== after.has(a)).map(agent => ({ agent, on: after.has(agent) })))
     })
+
+    this.on('click', '.verdict', () => store.setUi({ auditTab: 'reality' }))
 
     // Query
     this.on('input', '#query', (_e, el) => {
