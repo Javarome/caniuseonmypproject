@@ -90,7 +90,7 @@ export class AppRoot extends Component {
     const change = this.checks.get(this.auditKey)?.change
     if (!audit || !change || this.dismissed.has(`${store.project.id} ${change.commit}`)) return bar.replaceChildren()
     const repo = parseGitHubUrl(audit.source)!
-    const url = `https://github.com/${repo.owner}/${repo.repo}/${audit.commit ? `compare/${audit.commit}...${change.commit}` : `commit/${change.commit}`}`
+    const url = `https://github.com/${repo.owner}/${repo.repo}/${change.base ? `compare/${change.base}...${change.commit}` : `commit/${change.commit}`}`
     const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
     const details = [change.commits ? count(change.commits, 'commit') : '', change.files ? `${count(change.files.length, 'file')} to audit` : ''].filter(Boolean).join(', ')
     const listed = change.files?.slice(0, 20).join('\n') ?? ''

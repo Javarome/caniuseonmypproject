@@ -273,18 +273,24 @@ describe('files to scan', () => {
 
 describe('repository changes', () => {
   const audit = (extra: object) => ({ source: 'github.com/a/b', date: 1000, commit: 'old', filesScanned: 1, skipped: 0, findings: [], tooling: { transpilers: [], prefixers: [], polyfills: [] }, ...extra }) as AuditRecord
-  const answer = (sha: string, compare?: object) =>
-    vi.stubGlobal('fetch', async (url: string) =>
-      url.includes('/compare/')
-        ? new Response(JSON.stringify(compare ?? {}), { status: compare ? 200 : 404 })
-        : new Response(JSON.stringify({ sha, commit: { tree: { sha: 't' }, committer: { date: new Date(5000).toISOString() } } })),
-    )
+  const answer = (sha: string, compare?: object, trees: Record<string, Record<string, string>> = {}) =>
+    vi.stubGlobal('fetch', async (url: string) => {
+      const tree = trees[url.match(/trees\/(\w+)/)?.[1] ?? '']
+      const body = url.includes('/compare/')
+        ? compare
+        : url.includes('/trees/')
+          ? tree && { tree: Object.entries(tree).map(([path, sha]) => ({ path, sha, type: 'blob' })) }
+          : url.includes('/commits?')
+            ? [{ sha: 'old' }]
+            : { sha, commit: { tree: { sha: 't' }, committer: { date: new Date(5000).toISOString() } } }
+      return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 })
+    })
   const ahead = (...names: string[]) => ({ status: 'ahead', total_commits: 2, files: names.map(filename => ({ filename })) })
   afterEach(() => vi.unstubAllGlobals())
 
   it('tells the changed files that an audit reads', async () => {
     answer('new', ahead('src/a.ts', 'README.md', 'package-lock.json', 'old/b.html'))
-    expect(await checkRepo(audit({}), '*.html')).toEqual({ commit: 'new', commits: 2, files: ['src/a.ts', 'package-lock.json'] })
+    expect(await checkRepo(audit({}), '*.html')).toEqual({ commit: 'new', base: 'old', commits: 2, files: ['src/a.ts', 'package-lock.json'] })
   })
   it('stays quiet when nothing relevant changed', async () => {
     answer('old')
@@ -294,11 +300,26 @@ describe('repository changes', () => {
     answer('new', ahead('docs/a.ts'))
     expect(await checkRepo(audit({ source: 'github.com/a/b/tree/dev/web' }))).toBeUndefined()
   })
-  it('tells a change without details when they are unknown', async () => {
+  it('filters the files of audits without a recorded commit', async () => {
+    const old = audit({ commit: undefined })
+    answer('new', ahead('README.md', 'a.html'))
+    expect(await checkRepo(old, '*.html')).toBeUndefined()
+    answer('new', ahead('README.md', 'a.ts'))
+    expect((await checkRepo(old, '*.html'))?.files).toEqual(['a.ts'])
+    expect(await checkRepo(audit({ commit: undefined, date: 9000 }))).toBeUndefined()
+  })
+  it('filters the files of large changes and of rewritten histories', async () => {
+    const large = ahead(...Array.from({ length: 300 }, (_, i) => `${i}.html`))
+    for (const compare of [large, { ...ahead('a.html'), status: 'diverged' }]) {
+      answer('new', compare, { old: { 'a.html': '1', 'b.ts': '1' }, new: { 'a.html': '2', 'b.ts': '1' } })
+      expect(await checkRepo(audit({}), '*.html')).toBeUndefined()
+      answer('new', compare, { old: { 'a.html': '1', 'b.ts': '1' }, new: { 'a.html': '2', 'c.ts': '1' } })
+      expect((await checkRepo(audit({}), '*.html'))?.files).toEqual(['b.ts', 'c.ts'])
+    }
+  })
+  it('tells a change without details when the audited commit is gone', async () => {
     answer('new')
     expect(await checkRepo(audit({}))).toEqual({ commit: 'new' })
-    expect(await checkRepo(audit({ commit: undefined }))).toEqual({ commit: 'new' })
-    expect(await checkRepo(audit({ commit: undefined, date: 9000 }))).toBeUndefined()
   })
   it('ignores local folders', async () => {
     expect(await checkRepo(audit({ source: 'folder' }))).toBeUndefined()

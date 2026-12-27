@@ -47,6 +47,8 @@ export function parseGitHubUrl(input: string): { owner: string; repo: string; re
   return { owner: m[1]!, repo: m[2]!, ref: m[3], path: m[4] }
 }
 
+export class NotFoundError extends Error {}
+
 export async function githubJson(url: string) {
   const res = await fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
   if (res.status === 403 || res.status === 429) {
@@ -56,7 +58,7 @@ export async function githubJson(url: string) {
   }
   if (res.status === 422) throw new Error('Branch not found in this repository.')
   if (res.status === 409) throw new Error('This repository is empty.')
-  if (res.status === 404) throw new Error('Repository not found (it must be public).')
+  if (res.status === 404) throw new NotFoundError('Repository not found (it must be public).')
   if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
   return res.json()
 }

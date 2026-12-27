@@ -48,7 +48,7 @@ caniuse.com tells you whether a feature is available *in general*.
   A menu on each feature corrects the audit (false positive, missed feature) or settles its gaps (handled, accepted), and survives
   later audits. Everything runs in the browser (GitHub API, 2 requests per audit).
 - **Told when the repository changed** since its audit, in files the audit reads: one click updates it. Checked when the project is
-  open, at most every 10 minutes (GitHub API, 1 or 2 requests).
+  open, at most every 10 minutes (GitHub API, 1 or 2 requests, up to 5 for large changes).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
 ## Development
