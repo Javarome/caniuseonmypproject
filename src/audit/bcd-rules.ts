@@ -1,6 +1,6 @@
 import type { CaniuseDb } from '../data/types'
 import { memberName, OLD } from '../data/webfeatures'
-import type { Lang, Rule, RuleKind } from './rules'
+import type { Lang, Member, Rule, RuleKind } from './rules'
 
 /**
  * Detection rules generated from the MDN browser-compat-data keys of web-features
@@ -60,8 +60,22 @@ function rule(feature: string, kind: RuleKind, lang: Lang[], pattern: string, ne
   return { feature, kind, lang, pattern: new RegExp(pattern), needle, idents, ownable }
 }
 
-/** Rules for one BCD key; `unique(name)` tells whether a member name identifies a single feature */
-function keyRules(feature: string, key: string, unique: (name: string) => boolean): DynamicRule[] {
+/** Objects that code gets without naming their API: page elements, events… */
+const COMMON_INTERFACE = /Element$|Event$|^(Node|Document|DocumentFragment|DocumentOrShadowRoot|ShadowRoot|EventTarget|Range|Selection|Window|CSSStyleDeclaration|DataTransfer|Response|Request|Blob|File|CanvasRenderingContext2D|WebGLRenderingContext|WebGL2RenderingContext)$/
+/** Methods usually called without naming their API, like response.body.getReader() */
+const COMMON_MEMBERS = new Set(['getReader', 'pipeThrough', 'pipeTo'])
+
+/** Words telling that an interface is used: its name, or those with the same acronym (XRSession → XRFrame, XRView…) */
+function contextOf(I: string): string[] {
+  const acronym = I.match(/^[A-Z]{2,}(?=[A-Z][a-z])/)?.[0]
+  return [I.toLowerCase(), ...(acronym && !['HTML', 'DOM'].includes(acronym) ? [acronym] : [])]
+}
+
+/**
+ * Rules for one BCD key; `unique(name)` tells whether a member name identifies a single feature,
+ * `introduced(key)` whether the feature brings that key (its elements are then not common ones)
+ */
+function keyRules(feature: string, key: string, unique: (name: string) => boolean, introduced: (key: string) => boolean): DynamicRule[] {
   const syntax = SYNTAX[key]
   if (syntax) return [{ feature, kind: 'syntax', lang: ['js'], pattern: syntax }]
   const p = key.split('.')
@@ -104,7 +118,11 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
     const m = p[3]!.replace(/_static$/, '')
     if (!isJsIdent(m) || m === X) return []
     const rules = [rule(feature, 'api', ['js'], `\\b${esc(X)}\\.${esc(m)}\\b`, m)]
-    if (!isStatic && unique(m) && isDistinctive(m, 6)) rules.push(rule(feature, 'api', ['js'], `\\.${esc(m)}\\(`, m))
+    if (!isStatic && unique(m) && isDistinctive(m, 6)) {
+      // Arrays have a trimStart(count) in some libraries: the standard one takes no argument
+      const args = /^trim(Start|End)$/.test(m) ? '\\s*\\)' : ''
+      rules.push({ ...rule(feature, 'api', ['js'], `\\.${esc(m)}\\(${args}`, m), member: { name: m, common: true, context: [] } })
+    }
     return rules
   }
   if (area === 'api') {
@@ -140,8 +158,9 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
     if (!unique(m) || /^CSS\w*(Rule|Descriptors|Declarations)$/.test(I)) return []
     // Method calls of distinctive names, or long distinctive property names (CSS class selectors look like properties)
     const rules: DynamicRule[] = []
-    if (isDistinctive(m, 6)) rules.push(rule(feature, 'api', JS, `\\.${esc(m)}\\(`, m))
-    if (isDistinctive(m, 12)) rules.push(rule(feature, 'api', JS, `[\\w$)\\]]\\.${esc(m)}(?![\\w$(-])`, m))
+    const member: Member = { name: m, common: (COMMON_INTERFACE.test(I) && !(I.endsWith('Element') && introduced(`api.${I}`))) || COMMON_MEMBERS.has(m), context: contextOf(I) }
+    if (isDistinctive(m, 6)) rules.push({ ...rule(feature, 'api', JS, `\\.${esc(m)}\\(`, m), member })
+    if (isDistinctive(m, 12)) rules.push({ ...rule(feature, 'api', JS, `[\\w$)\\]]\\.${esc(m)}(?![\\w$(-])`, m), member })
     return rules
   }
   if (area === 'html') {
@@ -175,9 +194,10 @@ export function rulesFromDb(db: CaniuseDb): DynamicRule[] {
     if (!f.compat || (f.baseline?.lowDate && f.baseline.lowDate < OLD)) continue
     const seen = new Set<string>()
     const old = new Set(f.oldKeys)
+    const keys = new Set(f.compat)
     for (const key of f.compat) {
       if (old.has(key)) continue
-      for (const r of keyRules(id, key, unique)) {
+      for (const r of keyRules(id, key, unique, k => keys.has(k))) {
         if (seen.has(r.pattern.source)) continue
         seen.add(r.pattern.source)
         rules.push(r)

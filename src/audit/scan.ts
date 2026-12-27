@@ -1,7 +1,7 @@
 import type { DynamicRule } from './bcd-rules'
 import type { DependenciesReport } from './dependencies'
 import { API_IDENTIFIERS, GRACEFUL_API, GRACEFUL_CSS, guardPatterns, POLYFILL_PACKAGES, polyfillServiceFeatures } from './mitigations'
-import { LANG_BY_EXTENSION, PREPROCESSED_CSS, RULES, type Lang, type Rule, type RuleKind } from './rules'
+import { LANG_BY_EXTENSION, PREPROCESSED_CSS, RULES, type Lang, type Member, type Rule, type RuleKind } from './rules'
 
 export interface Occurrence {
   file: string
@@ -98,6 +98,16 @@ function ownedPattern(name: string): RegExp {
   const id = name.replace(/\$/g, '\\$&')
   const notGlobal = '(?!\\s*(?::[^=]+)?=\\s*\\(?\\s*(?:window|self|globalThis|global|typeof)\\b)'
   return new RegExp(`\\b(?:class|function|var|let|const)\\s+${id}(?![\\w$])${notGlobal}|\\bimport\\b[^;'"()]*[{,\\s]${id}(?![\\w$])[^;'"()]*\\bfrom\\b`)
+}
+
+/** Whether code defines its own member of that name: a method, an accessor, or a function assigned to a property */
+function definesMember(code: string, name: string): boolean {
+  const id = name.replace(/\$/g, '\\$&')
+  return new RegExp(
+    `(?<![\\w$.])(?<!\\b(?:new|return|await|function)\\s+)${id}\\s*(?:<[^<>()]*>)?\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)\\s*(?::[^{};=()]{1,80})?\\{` +
+      `|(?<![\\w$])${id}["']?\\s*[:=]\\s*(?:async\\s+)?(?:function\\b|[\\w$]+\\s*=>|\\([^()]*\\)\\s*=>)` +
+      `|\\bthis\\.${id}\\s*=(?!=)`,
+  ).test(code)
 }
 
 /** Global constructors that a curated rule looks for */
@@ -197,7 +207,7 @@ export class CompiledRules {
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 1
+const SCAN_VERSION = 2
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -207,7 +217,7 @@ function fingerprint(rules: CompiledRules): string {
   }
   add(`${SCAN_VERSION}`)
   for (const r of [...COMPILED, ...rules.unfiltered, ...[...rules.byNeedle.values()].flat()]) {
-    add(`${r.feature} ${r.kind} ${r.lang} ${r.block ?? ''} ${r.pattern} ${r.all ?? ''} ${r.owned ?? ''}\n`)
+    add(`${r.feature} ${r.kind} ${r.lang} ${r.block ?? ''} ${r.pattern} ${r.all ?? ''} ${r.owned ?? ''} ${r.member ? JSON.stringify(r.member) : ''}\n`)
   }
   for (const g of rules.guardList) add(`${g.feature} ${g.needle} ${g.patterns}\n`)
   add(Object.keys(POLYFILL_PACKAGES).join())
@@ -219,6 +229,10 @@ type At = [text: string, line: number]
 /** What a file needs and how it copes with it: only depends on its content and the rules, so it can be cached */
 export interface FileScan {
   findings: { feature: string; kind: RuleKind; count: number; lines: At[]; /** Has occurrences that do not degrade gracefully */ hard: boolean }[]
+  /** Uses of API members only known by their name: whether they count depends on the rest of the code */
+  members: { feature: string; name: string; common: boolean; /** The file names the API */ context: boolean; count: number; lines: At[] }[]
+  /** Names of API members that the file defines for itself */
+  defines: string[]
   supports: At[]
   guards: { feature: string; at: At }[]
   imports: { pkg: string; at: At }[]
@@ -271,17 +285,44 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
     const found = rules.byNeedle.get(w)
     if (found) candidates.push(...found)
   }
+  const members = new Map<string, FileScan['members'][number]>()
+  const defined = new Map<string, boolean>()
+  let lowerWords: string[] | undefined
+  const recordMember = (rule: CompiledRule, { name, common, context }: Member) => {
+    if (!defined.has(name)) defined.set(name, definesMember(code, name))
+    rule.global.lastIndex = 0
+    for (const m of code.matchAll(rule.global)) {
+      const dot = m.index! + m[0].indexOf('.')
+      // this.x() is a member of the code's own class, unless it extends an element
+      if (/(?<![\w$.])this$/.test(code.slice(Math.max(0, dot - 6), dot)) && (!common || defined.get(name))) continue
+      const key = `${rule.feature} ${name}`
+      let f = members.get(key)
+      if (!f) {
+        lowerWords ??= [...words].map(w => w.toLowerCase())
+        // Acronyms are uppercase: "XR" is for XRFrame, but not for "xray"
+        const named = context.some(c => (c === c.toUpperCase() ? [...words].some(w => w.startsWith(c) && /^[A-Z][a-z]/.test(w.slice(c.length))) : lowerWords!.includes(c)))
+        members.set(key, (f = { feature: rule.feature, name, common, context: named, count: 0, lines: [] }))
+      }
+      const line = lineAt(starts, m.index!)
+      f.count++
+      if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', m.index! - starts[line - 1]!), line])
+    }
+  }
   for (const rule of candidates) {
+    if (rule.member && rule.lang.includes(lang)) {
+      recordMember(rule, rule.member)
+      continue
+    }
     if (!rule.lang.includes(lang) || !rule.pattern.test(code) || rule.owned?.test(code)) continue
     rule.global.lastIndex = 0
     for (const m of code.matchAll(rule.global)) record(rule, m.index!)
   }
-  return { findings: [...findings.values()], ...scanMitigations(rules, lang, code, starts, words) }
+  return { findings: [...findings.values()], members: [...members.values()], defines: [...defined].filter(([, own]) => own).map(([name]) => name), ...scanMitigations(rules, lang, code, starts, words) }
 }
 
 /** Feature detection, imports and polyfill scripts found in a file */
-function scanMitigations(rules: CompiledRules, lang: Lang, code: string, starts: number[], words: Set<string>): Omit<FileScan, 'findings'> {
-  const found: Omit<FileScan, 'findings'> = { supports: [], guards: [], imports: [], services: [] }
+function scanMitigations(rules: CompiledRules, lang: Lang, code: string, starts: number[], words: Set<string>): Omit<FileScan, 'findings' | 'members' | 'defines'> {
+  const found: Omit<FileScan, 'findings' | 'members' | 'defines'> = { supports: [], guards: [], imports: [], services: [] }
   const at = (text: string, index: number): At => [text.trim().slice(0, 120), lineAt(starts, index)]
   for (const m of code.matchAll(/@supports\s+([^{;]+)\{/g)) found.supports.push(at(m[1]!, m.index!))
   if (lang === 'css') return found
@@ -326,6 +367,9 @@ export class Scanner {
   private findings = new Map<string, Finding>()
   /** Features with at least one occurrence that does not degrade gracefully */
   private notGraceful = new Set<string>()
+  private members: (FileScan['members'][number] & { file: string })[] = []
+  /** API member names that the scanned code defines for itself */
+  readonly defines = new Set<string>()
   private supportsConditions: Located[] = []
   private guards = new Map<string, Located>()
   private imports = new Map<string, Located>()
@@ -342,26 +386,49 @@ export class Scanner {
   add(file: string, scan: FileScan) {
     this.filesScanned++
     const located = ([text, line]: At): Located => ({ text, file, line })
-    for (const { feature, kind, count, lines, hard } of scan.findings) {
-      let f = this.findings.get(feature)
-      if (!f) this.findings.set(feature, (f = { feature, kind, count: 0, occurrences: [] }))
-      // A feature detected as both syntax and API/CSS is reported with the more significant kind
-      if (f.kind === 'syntax') f.kind = kind
-      if (hard) this.notGraceful.add(feature)
-      f.count += count
-      for (const [snippet, line] of lines) if (f.occurrences.length < MAX_OCCURRENCES) f.occurrences.push({ file, line, snippet })
-    }
+    for (const found of scan.findings) this.record(file, found)
+    this.members.push(...scan.members.map(m => ({ ...m, file })))
+    for (const name of scan.defines) this.defines.add(name)
     this.supportsConditions.push(...scan.supports.map(located))
     for (const { feature, at } of scan.guards) if (!this.guards.has(feature)) this.guards.set(feature, located(at))
     for (const { pkg, at } of scan.imports) if (!this.imports.has(pkg)) this.imports.set(pkg, located(at))
     for (const { features, at } of scan.services) this.services.push({ features, src: located(at) })
   }
 
+  private record(file: string, { feature, kind, count, lines, hard }: FileScan['findings'][number]) {
+    let f = this.findings.get(feature)
+    if (!f) this.findings.set(feature, (f = { feature, kind, count: 0, occurrences: [] }))
+    // A feature detected as both syntax and API/CSS is reported with the more significant kind
+    if (f.kind === 'syntax') f.kind = kind
+    if (hard) this.notGraceful.add(feature)
+    f.count += count
+    for (const [snippet, line] of lines) if (f.occurrences.length < MAX_OCCURRENCES) f.occurrences.push({ file, line, snippet })
+  }
+
+  /**
+   * Counts the uses of API members that are not homonyms. The members of common objects do. Others do not when the code
+   * (or that of `definedElsewhere`) defines the same name, or when nothing else tells that their API is used.
+   */
+  private resolveMembers(definedElsewhere: Set<string>) {
+    const kept = this.members.filter(m => m.common || (!this.defines.has(m.name) && !definedElsewhere.has(m.name)))
+    const names = new Map<string, Set<string>>()
+    for (const m of kept) names.set(m.feature, (names.get(m.feature) ?? new Set()).add(m.name))
+    const named = new Set(kept.filter(m => m.context).map(m => m.feature))
+    for (const m of kept) {
+      // Names of 4 words or more, like transferFromImageBitmap, are precise enough alone
+      const known = m.common || m.name.split(/(?=[A-Z][a-z])/).length > 3 || named.has(m.feature) || names.get(m.feature)!.size > 1 || this.findings.has(m.feature)
+      if (known) this.record(m.file, { feature: m.feature, kind: 'api', count: m.count, lines: m.lines, hard: true })
+    }
+    this.members = []
+  }
+
   /**
    * Findings with their mitigations; `dependencies` are the package.json dependency names,
-   * `bundled` the polyfills imported by the project or its dependencies
+   * `bundled` the polyfills imported by the project or its dependencies,
+   * `definedElsewhere` the API member names that the rest of the audited code defines for itself
    */
-  results(dependencies: string[] = [], bundled: string[] = []): Finding[] {
+  results(dependencies: string[] = [], bundled: string[] = [], definedElsewhere = new Set<string>()): Finding[] {
+    this.resolveMembers(definedElsewhere)
     const polyfills = new Map<string, Mitigation[]>()
     const addPolyfill = (feature: string, m: Mitigation) => polyfills.set(feature, [...(polyfills.get(feature) ?? []), m])
     for (const dep of dependencies) for (const f of POLYFILL_PACKAGES[dep] ?? []) addPolyfill(f, { type: 'polyfill', detail: dep, file: 'package.json' })

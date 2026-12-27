@@ -81,6 +81,27 @@ describe('rules generated from MDN data', () => {
     expect(selectOccurrences(all, 3, 2).map(o => `${o.file}:${o.line}`)).toEqual(['a:1', 'a:2', 'b:1', 'p/x:1', 'q/x:1'])
     expect(selectOccurrences(all)).toEqual(all)
   })
+  it('tells API members from the methods of the code that have the same name', () => {
+    const wf = (files: Record<string, string>) => Object.keys(scanWith(files)).filter(id => id.startsWith('wf-'))
+    // Own members, wherever they are defined
+    expect(wf({ 'a.js': 'class A { b() { return this.getPose(0) } }' })).toEqual([])
+    expect(wf({ 'a.js': 'class A { getSize(t) { return t } }', 'b.js': 'const s = map.getSize()' })).toEqual([])
+    expect(wf({ 'a.js': 'const A = { isValid: function () {} }\nif (!a.isValid()) b()' })).toEqual([])
+    // Nothing else tells about WebXR
+    expect(wf({ 'a.js': 'const s = shadow.requestReferenceSpace(x)' })).toEqual([])
+    expect(wf({ 'a.js': 'const s = await session.requestReferenceSpace("local")\nsession.updateRenderState(s)' })).toEqual(['wf-webxr-device'])
+    expect(wf({ 'a.js': '/** @type {XRFrame} */ let f\nlet x = XRHand\nconst p = frame.getJointPose(j)' })).toEqual(['wf-webxr-hand-input'])
+    // Elements are used without naming their API
+    expect(wf({ 'a.js': 'menu.showPopover()' })).toEqual(['wf-popover'])
+    expect(wf({ 'a.js': 'class A extends HTMLElement { open() { this.showPopover() } }' })).toEqual(['wf-popover'])
+    expect(wf({ 'a.js': 'class A { showPopover() {} open() { this.showPopover() } }' })).toEqual([])
+    expect(wf({ 'a.js': 'const r = response.body.getReader()' })).toEqual(['wf-streams'])
+  })
+  it('knows the methods defined by other audited code', () => {
+    const s = new Scanner(rulesFromDb(db))
+    s.scan('a.js', 'const d = w.requestSession("x")\nw.updateRenderState()')
+    expect(s.results([], [], new Set(['updateRenderState', 'requestSession']))).toEqual([])
+  })
   it('detects feature detection of generated API rules', () => {
     const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })
     expect(found['wf-structured-clone']!.mitigations?.[0]?.type).toBe('guard')

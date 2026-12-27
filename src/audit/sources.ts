@@ -252,7 +252,7 @@ export async function runAudit(
   const dependencies = options.dependencies ? await scanDependencies(source, onProgress, rules, dependencyNames(pkg), [...imports, ...implicitImports(selected.map(f => f.path))], options.exclude) : undefined
   return {
     filesScanned: scanner.filesScanned,
-    findings: mergeFindings(scanner.results(dependencyNames(pkg), dependencies?.polyfills), dependencies?.findings ?? []),
+    findings: mergeFindings(scanner.results(dependencyNames(pkg), dependencies?.polyfills, dependencies?.defines), dependencies?.findings ?? []),
     dependencies: dependencies?.report,
     declaredQuery,
     declaredQueryFile,

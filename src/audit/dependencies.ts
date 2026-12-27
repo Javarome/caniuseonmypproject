@@ -475,12 +475,14 @@ export function implicitImports(files: string[]): OwnImport[] {
 
 export async function auditDependencies(
   input: DependenciesInput,
-): Promise<{ report: DependenciesReport; findings: PackageFindings[]; polyfills: string[] }> {
+): Promise<{ report: DependenciesReport; findings: PackageFindings[]; polyfills: string[]; defines: Set<string> }> {
   const walker = new Walker(input)
   await walker.walk()
   await walker.save()
   const scanned = [...walker.scanned.values()].sort((a, b) => a.pkg.id.localeCompare(b.pkg.id))
   const polyfills = [...walker.polyfills]
+  // Objects often come from another package: renderer.getSize() is the one of three
+  const defines = new Set(scanned.flatMap(({ scanner }) => [...scanner.defines]))
   const ownNames = new Set(input.manifests.map(m => m.manifest.name))
   const declared = new Set(input.manifests.flatMap(m => Object.keys(m.manifest.dependencies ?? {})))
   return {
@@ -492,7 +494,8 @@ export async function auditDependencies(
       nodeOnly: walker.nodeOnly(),
       truncated: walker.truncated || undefined,
     },
-    findings: scanned.map(({ pkg, scanner }) => ({ id: pkg.id, url: viewUrl(pkg), findings: scanner.results(input.dependencyNames, polyfills).filter(f => !BUNDLED_AWAY.has(f.feature)) })),
+    findings: scanned.map(({ pkg, scanner }) => ({ id: pkg.id, url: viewUrl(pkg), findings: scanner.results(input.dependencyNames, polyfills, defines).filter(f => !BUNDLED_AWAY.has(f.feature)) })),
     polyfills,
+    defines,
   }
 }

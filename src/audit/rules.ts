@@ -18,6 +18,17 @@ export interface Rule {
   /** Additional patterns that must all match the same CSS block */
   all?: RegExp[]
   block?: boolean
+  /** Set when the rule only knows the name of an API member, which other code may use for something else */
+  member?: Member
+}
+
+/** Name of an API member, called on an object whose type is unknown */
+export interface Member {
+  name: string
+  /** Member of page elements, events or built-in objects, which are used without naming their API */
+  common: boolean
+  /** Lowercase start of words that tell the API is used ("xr" for XRSession, "filesystem"…) */
+  context: string[]
 }
 
 const CSS: Lang[] = ['css']
