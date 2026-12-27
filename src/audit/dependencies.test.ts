@@ -137,7 +137,7 @@ describe('dependencies audit', () => {
       'b@2.0.0': { manifest: { main: 'i.js' }, files: { 'i.js': 'new ResizeObserver(f)', 'unused.js': 'new IntersectionObserver(f)' } },
       'b@3.0.0': { manifest: { main: 'i.js' }, files: { 'i.js': '' } },
     }, { lockfile })
-    expect(r.report.packages).toEqual([{ name: 'a', version: '1.0.0', direct: true, files: 1 }, { name: 'b', version: '2.0.0', direct: false, files: 1 }])
+    expect(r.report.packages).toEqual([{ name: 'a', version: '1.0.0', direct: true, files: 1 }, { name: 'b', version: '2.0.0', direct: false, usedBy: ['a@1.0.0'], files: 1 }])
     expect(featuresOf(r)).toEqual(['resizeobserver'])
     expect(r.report.notImported).toEqual(['unused'])
     expect(r.report.unresolved).toEqual([])

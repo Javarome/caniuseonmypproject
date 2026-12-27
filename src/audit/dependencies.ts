@@ -30,6 +30,8 @@ export interface AuditedPackage {
   version: string
   /** Imported by the project's own code, not only by other dependencies */
   direct: boolean
+  /** Packages (name@version) importing it, unless the project does (absent for older audits) */
+  usedBy?: string[]
   /** Number of files scanned */
   files: number
 }
@@ -179,6 +181,8 @@ class Walker {
   scanned = new Map<string, Scanned>()
   unresolved = new Map<string, string>()
   direct = new Set<string>()
+  /** Ids of the packages importing each package, by id */
+  usedBy = new Map<string, Set<string>>()
   imported = new Set<string>()
   /** Polyfill packages reached: they implement features rather than needing them */
   polyfills = new Set<string>()
@@ -456,7 +460,9 @@ class Walker {
     }
     this.importedBy(target.name, pkg.name)
     const dep = await this.install(target.name, range, from)
-    if (dep) await this.enter(dep, target.subpath, ref.names, ref.via)
+    if (!dep) return
+    if (dep.id !== pkg.id) this.usedBy.set(dep.id, (this.usedBy.get(dep.id) ?? new Set()).add(pkg.id))
+    await this.enter(dep, target.subpath, ref.names, ref.via)
   }
 }
 
@@ -487,7 +493,10 @@ export async function auditDependencies(
   const declared = new Set(input.manifests.flatMap(m => Object.keys(m.manifest.dependencies ?? {})))
   return {
     report: {
-      packages: scanned.map(({ pkg, files }) => ({ name: pkg.name, version: pkg.version, direct: walker.direct.has(pkg.id), files: files.size })),
+      packages: scanned.map(({ pkg, files }) => {
+        const direct = walker.direct.has(pkg.id)
+        return { name: pkg.name, version: pkg.version, direct, usedBy: direct ? undefined : [...(walker.usedBy.get(pkg.id) ?? [])].sort(), files: files.size }
+      }),
       unresolved: [...walker.unresolved].map(([name, reason]) => ({ name, reason })).sort((a, b) => a.name.localeCompare(b.name)),
       notImported: [...declared].filter(n => !walker.imported.has(n) && !ownNames.has(n) && !n.startsWith('@types/')).sort(),
       lockfile: input.lockfile?.file,

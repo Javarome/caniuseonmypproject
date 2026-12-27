@@ -89,6 +89,11 @@ export class AuditView extends Component {
     td.actions { text-align: right; white-space: nowrap; }
     td.actions button { font-size: 0.8rem; padding: 0.2em 0.55em; }
     .occ { font-size: 0.78rem; overflow-wrap: anywhere; }
+    .used-by { font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
+    .used-by details { display: inline-block; margin-left: 0.4em; }
+    .used-by summary { font-size: inherit; }
+    tr[data-row]:focus { outline: none; }
+    tr[data-row].reached { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-2); }
     .toggle { display: inline-flex; gap: 0.4em; align-items: baseline; font-size: 0.85rem; font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
     details summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; }
     @media (max-width: 640px) { .hide-sm { display: none; } }
@@ -542,12 +547,29 @@ export class AuditView extends Component {
       const s = store.support(id)
       return `<a class="chip ${handled ? 'mitigated' : 'fill'}" ${handled ? '' : `style="${supportFill(s)}"`} title="${esc(supportShares(s))}" href="#/feature/${esc(id)}">${handled ? '✓ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
     }
+    const listed = new Map(packages.map(p => [`${p.name}@${p.version}`, p]))
+    const npmUrl = (id: string) => `https://www.npmjs.com/package/${id.replace(/@([^@]+)$/, '/v/$1')}`
+    /** Links to the rows of the packages that import this one */
+    const usedBy = (p: (typeof packages)[number]) => {
+      if (p.direct) return ''
+      // Older audits did not record them
+      if (!p.usedBy?.length) return '<div class="used-by">used by another dependency</div>'
+      const links = [...p.usedBy]
+        .sort((a, b) => Number(listed.get(b)?.direct ?? false) - Number(listed.get(a)?.direct ?? false) || a.localeCompare(b))
+        .map(id =>
+          listed.has(id)
+            ? `<a href="#/audit" data-package="${esc(id)}" title="Show ${esc(id)} in this list">${esc(id)}</a>`
+            : `<a href="${esc(npmUrl(id))}" target="_blank" rel="noopener" title="Only passes on the code of other packages: see it on npm">${esc(id)}</a>`,
+        )
+      const more = links.splice(3)
+      return `<div class="used-by">used by ${links.join(', ')}${more.length ? `<details><summary>+${more.length} more</summary>${more.join(', ')}</details>` : ''}</div>`
+    }
     const table = (list: typeof rows) => `<table>
       <thead><tr><th>Package</th><th class="hide-sm">Files</th><th class="hide-sm">Features</th><th>Gaps in targeted versions</th></tr></thead>
       <tbody>${list
         .map(
-          ({ p, id, features, gaps }) => `<tr>
-          <td><a href="https://www.npmjs.com/package/${esc(p.name)}/v/${esc(p.version)}" target="_blank" rel="noopener">${esc(id)}</a>${p.direct ? '' : ' <span class="tag" title="Imported by another dependency">transitive</span>'}</td>
+          ({ p, id, features, gaps }) => `<tr data-row="${esc(id)}" tabindex="-1">
+          <td><a href="${esc(npmUrl(id))}" target="_blank" rel="noopener">${esc(id)}</a>${usedBy(p)}</td>
           <td class="hide-sm">${p.files}</td>
           <td class="hide-sm">${features.length}</td>
           <td>${gaps.length ? `<div class="chips">${gaps.map(chip).join('')}</div>` : '<span class="chip l-y">✓ none</span>'}</td>
@@ -766,6 +788,16 @@ export class AuditView extends Component {
     this.on('change', '#include-deps', (_e, el) => {
       this.includeDependencies = (el as HTMLInputElement).checked
       this.updatePreview()
+    })
+    this.on('click', '[data-package]', (e, el) => {
+      e.preventDefault()
+      const row = this.$(`[data-row="${CSS.escape(el.dataset.package!)}"]`)
+      const folded = row.closest('details')
+      if (folded) folded.open = true
+      this.root.querySelector('.reached')?.classList.remove('reached')
+      row.classList.add('reached')
+      row.scrollIntoView({ block: 'center' })
+      row.focus({ preventScroll: true })
     })
     this.on('change', '#include-syntax', (_e, el) => {
       store.setIncludeSyntax((el as HTMLInputElement).checked)
