@@ -21,7 +21,7 @@ export function whereFound(id: string, finding = findingOf(id)): string {
   const first = finding?.occurrences[0]
   if (!first) return ''
   const more = finding.count - 1
-  return `${occurrenceLink(first)}${more > 0 ? ` <a class="muted" href="#/feature/${esc(id)}" title="See where">+${more.toLocaleString()} more</a>` : ''}`
+  return `${occurrenceLink(first)}${more > 0 ? ` <a class="muted" href="#/feature/${esc(id)}/code" title="See where">+${more.toLocaleString()} more</a>` : ''}`
 }
 
 /** Plain text version, for tooltips */

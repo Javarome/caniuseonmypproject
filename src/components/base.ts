@@ -81,6 +81,20 @@ export abstract class Component extends HTMLElement {
     return this.root.querySelector<T>(selector)!
   }
 
+  /** Handles clicks and arrow keys on the tabs of renderTabs(); `select` must render the tab with this id */
+  protected onTab(select: (tab: string, group: string) => void) {
+    this.on('click', '[role=tab]', (_e, el) => select(el.dataset.tab!, el.dataset.group!))
+    this.on('keydown', '[role=tab]', (e, el) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+      if (!step) return
+      e.preventDefault()
+      const tabs = [...el.parentElement!.querySelectorAll<HTMLElement>('[role=tab]')]
+      const next = tabs[(tabs.indexOf(el) + step + tabs.length) % tabs.length]!
+      select(next.dataset.tab!, next.dataset.group!)
+      this.$(`#${next.id}`).focus()
+    })
+  }
+
   /** Delegated event listener on elements matching a selector inside the shadow root */
   protected on<K extends keyof HTMLElementEventMap>(
     type: K,

@@ -8,7 +8,10 @@ import { describeMitigations } from './mitigation'
 import { occurrenceLink } from './occurrence'
 import { baselineLabel, fullTableLink } from './source'
 import { LEVEL_LABEL, supportBadge, verdictBadge } from './verdict'
-import type { Level } from '../data/support'
+import { renderTabs, TAB_STYLES, type Tab } from './tabs'
+import type { Finding } from '../audit/scan'
+import type { FeatureSupport, Level } from '../data/support'
+import type { FeatureData } from '../data/types'
 
 /** Problems first */
 const LEVEL_ORDER: Level[] = ['n', 'a', 'u', 'y']
@@ -16,6 +19,8 @@ const LEVEL_ORDER: Level[] = ['n', 'a', 'u', 'y']
 /** Details of a feature's support for the current project's targets */
 export class FeatureDetail extends Component {
   static styles = `
+    ${TAB_STYLES}
+    .note-warning { color: var(--a); }
     :host { display: flex; flex-direction: column; gap: 1rem; }
     .card { padding: 1.1rem 1.25rem; }
     header { display: flex; flex-direction: column; gap: 0.6rem; }
@@ -43,6 +48,8 @@ export class FeatureDetail extends Component {
   private directory?: PolyfillDirectory
 
   connectedCallback() {
+    // #/feature/<id>/code opens where the feature was found
+    this.tabs = location.hash.endsWith('/code') ? { project: 'code' } : {}
     super.connectedCallback()
     if (this.directory) return
     loadPolyfillDirectory().then(d => {
@@ -69,7 +76,6 @@ export class FeatureDetail extends Component {
     const used = store.inventory().includes(id)
     const origin = store.origin(id)
     const finding = store.project.audit?.findings.find(f => f.feature === id)
-    const notes = Object.entries(f.notesByNum)
     this.root.innerHTML = `
       <a class="button back" href="#/">${icon('arrowLeft')} All features</a>
       <header class="card">
@@ -92,18 +98,68 @@ export class FeatureDetail extends Component {
                   : `Not used by ${esc(store.project.name)}, as far as ${store.project.audit ? 'the audit' : 'its inventory'} can tell: this support is what it would get by using it.`
               }</p>`
         }
-        <p class="desc">${inlineMarkdown(f.description)}</p>
-        <div class="facts">
-          <span>${esc(baselineLabel(f) ?? store.db.statuses[f.status] ?? f.status)}</span>
-          <span>${f.categories.map(esc).join(', ')}</span>
-          ${f.spec ? `<a href="${esc(f.spec)}" target="_blank" rel="noopener">Specification ↗</a>` : ''}
-          <a href="${esc(full.url)}" target="_blank" rel="noopener">${esc(full.label)} ↗</a>
-          ${f.source === 'web-features' ? '<span>Data: MDN browser-compat-data via web-features</span>' : ''}
-        </div>
+        ${renderTabs('info', 'About the feature', this.infoTabs(id, f, s), this.tabs.info)}
       </header>
 
       <section class="card">
-        <h3>Support on this project's targets</h3>
+        ${renderTabs('project', `The feature in ${store.project.name}`, [
+          { id: 'support', label: 'Support on targets', html: this.renderSupport(s, full) },
+          { id: 'code', label: 'Found in', count: finding ? finding.count.toLocaleString() : '', html: this.renderFound(id, finding) },
+        ], this.tabs.project)}
+      </section>
+
+      ${s.verdict === 'unsupported' ? `<section class="card"><h3>Options where it is not supported</h3>${renderSolutions(id, this.directory)}</section>` : ''}
+    `
+  }
+
+  /** Current tab of each card */
+  private tabs: Record<string, string> = {}
+
+  private infoTabs(id: string, f: FeatureData, s: FeatureSupport): Tab[] {
+    const full = fullTableLink(id, f)
+    const notes = Object.entries(f.notesByNum)
+    // Notes on versions that are targeted
+    const concerned = new Set(s.agents.flatMap(a => a.targets.flatMap(t => t.notes)))
+    const external = (url: string, label: string) => `<li><a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)} ↗</a></li>`
+    return [
+      {
+        id: 'about',
+        label: 'About',
+        html: `<p class="desc">${inlineMarkdown(f.description)}</p>
+        <div class="facts">
+          <span>${esc(baselineLabel(f) ?? store.db.statuses[f.status] ?? f.status)}</span>
+          <span>${f.categories.map(esc).join(', ')}</span>
+          ${f.source === 'web-features' ? '<span>Data: MDN browser-compat-data via web-features</span>' : ''}
+        </div>`,
+      },
+      ...(notes.length || f.notes
+        ? [
+            {
+              id: 'notes',
+              label: 'Notes',
+              count: notes.length ? String(notes.length) : '',
+              warning: notes.some(([n]) => concerned.has(n)) ? 'Some of these notes are about versions this project targets' : undefined,
+              html: `${f.notes ? `<p class="desc">${inlineMarkdown(f.notes)}</p>` : ''}
+              ${notes.length ? `<ol>${notes.map(([n, text]) => `<li value="${esc(n)}">${concerned.has(n) ? '<span class="note-warning" title="About versions this project targets">⚠</span> ' : ''}${inlineMarkdown(text)}</li>`).join('')}</ol>` : ''}`,
+            },
+          ]
+        : []),
+      {
+        id: 'resources',
+        label: 'Resources',
+        html: `<ul>${f.spec ? external(f.spec, 'Specification') : ''}${external(full.url, full.label)}${f.links.map(l => external(l.url, l.title)).join('')}</ul>
+        ${
+          f.compat?.length
+            ? `<details><summary class="small muted">${f.compat.length} MDN browser-compat-data key${f.compat.length > 1 ? 's' : ''}</summary>
+              <ul class="small">${f.compat.map(k => `<li><code>${esc(k)}</code></li>`).join('')}</ul></details>`
+            : ''
+        }`,
+      },
+    ]
+  }
+
+  private renderSupport(s: FeatureSupport, full: { url: string; label: string }): string {
+    return `
         ${
           s.agents.length
             ? `<table>
@@ -133,50 +189,32 @@ export class FeatureDetail extends Component {
         </div>`
             : '<p class="muted">This project has no browser targets.</p>'
         }
-      </section>
+        <p class="desc small muted">Only the versions targeted by this project are shown: see <a href="${esc(full.url)}" target="_blank" rel="noopener">${esc(full.label)}</a> for the full support table.${
+          s.agents.some(a => a.level === 'u') ? ' Browsers marked "Support unknown" have no data in this source.' : ''
+        }</p>`
+  }
 
-      ${s.verdict === 'unsupported' ? `<section class="card"><h3>Options where it is not supported</h3>${renderSolutions(id, this.directory)}</section>` : ''}
-      ${
-        finding && origin
-          ? `<section class="card"><h3>Found in ${finding.onlyInPackages ? `the dependencies of ${esc(store.project.name)}` : `${esc(store.project.name)}'s code${finding.packages ? ' and dependencies' : ''}`}</h3>
-              <p class="small muted">${finding.count} occurrence${finding.count > 1 ? 's' : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
-              ${finding.packages ? `<p class="small">Used by ${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p>` : ''}
-              ${store.mitigations(id).length ? `<p class="small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(store.mitigations(id)))}</p>` : ''}
-              <ul class="evidence">${finding.occurrences
-                .map(o => `<li>${occurrenceLink(o)}<br><code>${esc(o.snippet)}</code></li>`)
-                .join('')}</ul>
-              ${finding.count > finding.occurrences.length ? `<p class="small muted">${finding.occurrences.length} of the ${finding.count.toLocaleString()} occurrences are listed.</p>` : ''}
-            </section>`
-          : ''
-      }
-      ${
-        notes.length || f.notes
-          ? `<section class="card"><h3>Notes</h3>
-              ${f.notes ? `<p>${inlineMarkdown(f.notes)}</p>` : ''}
-              ${notes.length ? `<ol>${notes.map(([n, text]) => `<li value="${esc(n)}">${inlineMarkdown(text)}</li>`).join('')}</ol>` : ''}
-            </section>`
-          : ''
-      }
-      ${
-        f.links.length
-          ? `<section class="card"><h3>Resources</h3><ul>${f.links
-              .map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a></li>`)
-              .join('')}</ul></section>`
-          : ''
-      }
-      ${
-        f.compat?.length
-          ? `<section class="card"><details><summary class="small muted">${f.compat.length} MDN browser-compat-data key${f.compat.length > 1 ? 's' : ''}</summary>
-              <ul class="small">${f.compat.map(k => `<li><code>${esc(k)}</code></li>`).join('')}</ul></details></section>`
-          : ''
-      }
-      <p class="small muted">Only the versions targeted by this project are shown: see <a href="${esc(full.url)}" target="_blank" rel="noopener">${esc(full.label)}</a> for the full support table.${
-        s.agents.some(a => a.level === 'u') ? ' Browsers marked "Support unknown" have no data in this source.' : ''
-      }</p>
-    `
+  private renderFound(id: string, finding?: Finding): string {
+    const name = esc(store.project.name)
+    if (!finding) {
+      return `<p class="desc">${
+        !store.project.audit
+          ? `The code of ${name} was not audited yet: <a href="#/audit">audit it</a> to know where this feature is used.`
+          : `The audit did not find this feature in the code of ${name}${store.origin(id) ? ': it is in the inventory because you added it' : ''}.`
+      }</p>`
+    }
+    const mitigations = store.mitigations(id)
+    return `<p class="desc small muted">${finding.count.toLocaleString()} occurrence${finding.count > 1 ? 's' : ''} in ${finding.onlyInPackages ? `the dependencies of ${name}` : `${name}'s code${finding.packages ? ' and dependencies' : ''}`}${finding.count > finding.occurrences.length ? `, ${finding.occurrences.length} of them listed` : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
+      ${mitigations.length ? `<p class="desc small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(mitigations))}</p>` : ''}
+      <ul class="evidence">${finding.occurrences.map(o => `<li>${occurrenceLink(o)}<br><code>${esc(o.snippet)}</code></li>`).join('')}</ul>
+      ${finding.packages ? `<details ${finding.packages.length > 5 ? '' : 'open'}><summary class="small">Used by ${finding.packages.length === 1 ? 'one dependency' : `${finding.packages.length} dependencies`}</summary><p class="small">${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p></details>` : ''}`
   }
 
   protected wire() {
+    this.onTab((tab, group) => {
+      this.tabs[group] = tab
+      this.renderKeepingFocus()
+    })
     this.on('click', '#star', () => store.toggleFeature(this.getAttribute('feature')!))
   }
 

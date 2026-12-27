@@ -15,6 +15,7 @@ import { browserUrl } from './browser-view'
 import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
 import { whereFound, whereFoundText } from './occurrence'
+import { renderTabs, TAB_STYLES, type Tab } from './tabs'
 import { supportBadge } from './verdict'
 
 type Severity = 'error' | 'warn' | 'info' | 'ok'
@@ -66,14 +67,7 @@ export class AuditView extends Component {
     .strip a:not(.targeted) { opacity: 0.4; }
     .strip .targeted, .key .targeted { box-shadow: 0 3px 0 var(--surface), 0 5px 0 var(--text); }
     .key { display: inline-flex; gap: 0.35em; align-items: center; color: var(--muted); font-size: 0.78rem; } .key i { width: 12px; height: 10px; border-radius: 2px; }
-    .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-weight: 600; font-size: 0.9rem; padding: 0.5rem 0.75rem; }
-    .tabs button:hover { color: var(--text); }
-    .tabs button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
-    .tabs button:focus-visible { outline-offset: -2px; }
-    .tabs .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
-    .tabs .count.bad { background: var(--n-soft); color: var(--n); }
-    .panel { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+    ${TAB_STYLES}
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
     .stat { background: var(--surface-2); border-radius: 6px; padding: 0.75rem 0.9rem; }
     .stat strong { display: block; font-size: 1.7rem; line-height: 1.2; }
@@ -285,7 +279,7 @@ export class AuditView extends Component {
     const problems = warnings.filter(w => w.severity === 'error' || w.severity === 'warn').length
     const broken = reality.agents.filter(a => a.broken.length).length
     const packages = audit?.dependencies?.packages.length ?? 0
-    const tabs: { id: AuditTab; label: string; count?: string; bad?: boolean; html: string }[] = [
+    const tabs: Tab<AuditTab>[] = [
       { id: 'reality', label: 'Objective vs reality', count: broken ? `${broken} browser${broken > 1 ? 's' : ''} ✗` : '', bad: true, html: invalid ? noTargets : this.renderReality(reality, syntaxSkipped) },
       {
         id: 'findings',
@@ -299,20 +293,13 @@ export class AuditView extends Component {
       ...(packages ? [{ id: 'dependencies' as const, label: 'Dependencies', count: String(packages), html: this.renderDependencies(ids) }] : []),
       { id: 'inventory', label: 'Inventory', count: String(inventory.length), html: this.renderInventory() },
     ]
-    const current = tabs.find(t => t.id === store.ui.auditTab) ?? tabs[0]!
     return `
       <section class="card result">
         <div class="head">
           <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : `Inventory of ${esc(project.name)}`}</h3>
           ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.excluded ? ` (${audit.excluded} excluded)` : ''}${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected<strong id="exclusions-changed" ${this.exclusionsChanged ? '' : 'hidden'}> · before your new exclusions: audit again to apply them</strong></span>` : ''}
         </div>
-        <div class="tabs" role="tablist" aria-label="Audit result">${tabs
-          .map(
-            t =>
-              `<button role="tab" id="tab-${t.id}" data-tab="${t.id}" aria-selected="${t === current}" aria-controls="tabpanel" ${t === current ? '' : 'tabindex="-1"'}>${esc(t.label)}${t.count ? ` <span class="count ${t.bad ? 'bad' : ''}">${esc(t.count)}</span>` : ''}</button>`,
-          )
-          .join('')}</div>
-        <div role="tabpanel" id="tabpanel" class="panel" aria-labelledby="tab-${current.id}">${current.html}</div>
+        ${renderTabs('audit', 'Audit result', tabs, store.ui.auditTab)}
       </section>
     `
   }
@@ -774,16 +761,7 @@ export class AuditView extends Component {
     this.on('change', '#include-syntax', (_e, el) => {
       store.setIncludeSyntax((el as HTMLInputElement).checked)
     })
-    this.on('click', '[data-tab]', (_e, el) => store.setUi({ auditTab: el.dataset.tab as AuditTab }))
-    this.on('keydown', '[data-tab]', (e, el) => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
-      if (!step) return
-      e.preventDefault()
-      const tabs = [...this.root.querySelectorAll<HTMLElement>('[data-tab]')]
-      const next = tabs[(tabs.indexOf(el) + step + tabs.length) % tabs.length]!
-      store.setUi({ auditTab: next.dataset.tab as AuditTab })
-      this.$(`#${next.id}`).focus()
-    })
+    this.onTab(tab => store.setUi({ auditTab: tab as AuditTab }))
     this.on('click', '[data-query]', (_e, el) => store.update({ query: el.dataset.query! }))
     this.on('click', '[data-target]', (_e, el) => store.update({ query: editQuery(store.db, store.project.query, el.dataset.target!, true, el.dataset.from) }))
     this.on('click', '#use-code-query', () => {

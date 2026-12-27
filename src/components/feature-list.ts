@@ -5,7 +5,7 @@ import { store, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
-import { whereFound, whereFoundText } from './occurrence'
+import { whereFoundText } from './occurrence'
 import { sourceTags } from './source'
 import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL } from './verdict'
 
@@ -35,6 +35,7 @@ export class FeatureList extends Component {
     .t-a { color: var(--a); font-weight: 600; }
     .t-y { color: var(--y); font-weight: 600; }
     .summary { font-size: 0.9rem; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .summary .badge { white-space: normal; }
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.25rem 0.75rem; align-items: center; padding: 0.7rem 1rem; border-top: 1px solid var(--border); }
     li:first-child { border-top: 0; }
@@ -44,13 +45,12 @@ export class FeatureList extends Component {
     .title:hover { color: var(--accent); }
     .audit-tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0.05em 0.4em; vertical-align: middle; }
     .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
-    .where { grid-column: 2 / 4; overflow-wrap: anywhere; }
     .chip { font-size: 0.75rem; padding: 0.05em 0.5em; border-radius: 4px; white-space: nowrap; }
     .chip.prefix { background: var(--surface-2); color: var(--muted); }
     .right { display: flex; gap: 0.6rem; align-items: center; }
     @media (max-width: 560px) {
       li { grid-template-columns: auto 1fr; }
-      .right, .meta, .where { grid-column: 2; }
+      .right, .meta { grid-column: 2; }
     }
     .project-link { display: none; }
     @media (max-width: 860px) { .project-link { display: block; } .sticky { position: static; } }
@@ -86,7 +86,7 @@ export class FeatureList extends Component {
 
     this.root.innerHTML = `
       <div class="sticky"><div class="toolbar card">
-        <a href="#" id="edit-project" class="project-link small">Checking against <strong>${esc(project.name)}</strong> (${store.targets.targets.length} browser versions) · edit ↓</a>
+        <a href="#/project" class="project-link small">Checking against <strong>${esc(project.name)}</strong> (${store.targets.targets.length} browser versions) · edit</a>
         <input type="search" id="search" class="search" placeholder="Can I use… (e.g. container queries, :has, fetch)" value="${esc(ui.search)}" autocomplete="off" aria-label="Search features">
         <div class="filters">
           <div class="seg" role="group" aria-label="Filter by verdict">
@@ -149,7 +149,6 @@ export class FeatureList extends Component {
         const bad = a.targets.filter(t => t.level === a.level).map(t => t.version)
         return `<span class="chip l-${a.level}" title="${esc(LEVEL_LABEL[a.level])}">${esc(agent.abbr)} ${esc(formatVersions(agent.versions, bad))}</span>`
       })
-    const where = used ? whereFound(s.id) : ''
     const prefixed = s.agents.filter(a => a.prefix).map(a => store.db.agents[a.agent]!.abbr)
     if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
     return `
@@ -161,7 +160,6 @@ export class FeatureList extends Component {
           ${supportBadge(s)}
         </span>
         ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
-        ${where ? `<span class="where small muted">Found in ${where}</span>` : ''}
       </li>`
   }
 
@@ -183,10 +181,6 @@ export class FeatureList extends Component {
     })
     this.on('change', '#only-used', (_e, el) => store.setUi({ onlyUsed: (el as HTMLInputElement).checked }))
     this.on('click', '[data-star]', (_e, el) => store.toggleFeature(el.dataset.star!))
-    this.on('click', '#edit-project', e => {
-      e.preventDefault()
-      this.dispatchEvent(new CustomEvent('ciu-edit-project', { bubbles: true, composed: true }))
-    })
     this.on('click', '#more', () => {
       this.limit += PAGE
       this.renderKeepingFocus()
