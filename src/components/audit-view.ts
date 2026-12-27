@@ -2,7 +2,7 @@ import { rulesFromDb } from '../audit/bcd-rules'
 import type { Occurrence } from '../audit/scan'
 import { compareTargets, workingQuery, workingRange, type AgentReality, type Reality } from '../audit/reality'
 import { excludePackageFilter } from '../audit/filter'
-import { remaining, type Suggestion } from '../audit/suggest'
+import { recount, remaining, type Suggestion } from '../audit/suggest'
 import { folderSource } from '../audit/folder'
 import { extensionOf } from '../audit/scan'
 import { gitHubSource, localSource, parseGitHubUrl, prepareSource, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
@@ -114,6 +114,8 @@ export class AuditView extends Component {
 
   /** Files listed, waiting for a go-ahead before being scanned */
   private pending?: { project: string; source: AuditSource }
+  /** Files last listed, to preview the effect of new exclusions after an audit */
+  private listed?: { project: string; source: AuditSource }
   private filesOpen = false
 
   private get exclude(): string {
@@ -191,7 +193,8 @@ export class AuditView extends Component {
     const total = files.length + skipped
     // Only worth it for large audits, and a pattern matching everything would leave nothing to scan
     const groups = total > 100 ? largest.filter(g => g.count < total) : []
-    const suggestions = remaining([...selection.suggestions, ...fromAudit], this.exclude)
+    const suggestions = remaining([...selection.suggestions, ...recount(fromAudit, files.map(f => f.path))], this.exclude)
+    const excludedPackages = new Set(this.exclude.split('\n').map(l => l.trim()).filter(l => /^\/?node_modules\/./.test(l))).size
     return `<div class="preview">
       <div><strong>${count(files.length)} to scan</strong> in ${esc(source.label)}${
         files.length
@@ -209,7 +212,7 @@ export class AuditView extends Component {
           ? 'Dependencies will not be audited.'
           : noDependency
             ? 'Your patterns exclude <code>node_modules</code>: no dependency will be audited.'
-            : 'The code these files import from dependencies will be scanned too; how much is only known while scanning.'
+            : `The code these files import from dependencies will be scanned too${excludedPackages ? `, except the ${excludedPackages === 1 ? 'one' : excludedPackages.toLocaleString()} you excluded` : ''}; how much is only known while scanning.`
       }</div>
       ${this.renderSuggestions(suggestions)}
       ${groups.length ? `<div class="row suggestions"><span class="muted">Largest groups</span>${groups.map(g => `<button data-exclude="${esc(g.pattern)}" title="Add to the exclusions">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
@@ -238,7 +241,19 @@ export class AuditView extends Component {
       ${suggestions.length > 1 ? `<button data-exclude="${esc(suggestions.flatMap(s => s.patterns).join('\n'))}" title="Add all of these to the exclusions">${icon('eyeOff')} Exclude all of these</button>` : ''}</div>`
   }
 
+  private get exclusionsChanged(): boolean {
+    return !!store.project.audit && this.exclude.trim() !== (store.project.exclude ?? '')
+  }
+
+  /** Shows what the exclusions being edited change, even when the audit is done */
+  private previewExclusions() {
+    if (this.pending || this.running || !this.exclusionsChanged) return
+    if (this.listed?.project === store.project.id) this.pending = this.listed
+  }
+
   private updatePreview() {
+    const note = this.root.querySelector<HTMLElement>('#exclusions-changed')
+    if (note) note.hidden = !this.exclusionsChanged
     this.$('#preview').innerHTML = this.renderPreview()
   }
 
@@ -289,7 +304,7 @@ export class AuditView extends Component {
       <section class="card result">
         <div class="head">
           <h3>${audit ? `Audit of ${audit.blobUrl ? `<a href="https://${esc(audit.source)}" target="_blank" rel="noopener">${esc(audit.source)}</a>` : esc(audit.source)}` : `Inventory of ${esc(project.name)}`}</h3>
-          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.excluded ? ` (${audit.excluded} excluded)` : ''}${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected</span>` : ''}
+          ${audit ? `<span class="small muted">${new Date(audit.date).toLocaleString()} · ${audit.filesScanned} files${audit.excluded ? ` (${audit.excluded} excluded)` : ''}${audit.dependencies ? ` · ${audit.dependencies.packages.length} dependencies` : ''} · ${audit.findings.length} features detected<strong id="exclusions-changed" ${this.exclusionsChanged ? '' : 'hidden'}> · before your new exclusions: audit again to apply them</strong></span>` : ''}
         </div>
         <div class="tabs" role="tablist" aria-label="Audit result">${tabs
           .map(
@@ -629,7 +644,7 @@ export class AuditView extends Component {
     this.progress = { phase: 'Listing files' }
     this.renderKeepingFocus()
     try {
-      this.pending = { project, source: await prepareSource(await load()) }
+      this.listed = this.pending = { project, source: await prepareSource(await load()) }
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -741,6 +756,7 @@ export class AuditView extends Component {
     })
     this.on('input', '#exclude', (_e, el) => {
       this.excludeDraft = { project: store.project.id, text: (el as HTMLTextAreaElement).value }
+      this.previewExclusions()
       this.updatePreview()
     })
     this.on('click', '#exclude-details summary', () => {
@@ -748,8 +764,14 @@ export class AuditView extends Component {
     })
     this.on('click', '[data-exclude]', (_e, el) => {
       this.excludeDraft = { project: store.project.id, text: [...new Set([...this.exclude.trim().split('\n'), ...el.dataset.exclude!.split('\n')])].filter(Boolean).join('\n') }
+      this.previewExclusions()
+      const audit = store.project.audit
+      if (!this.pending && audit && parseGitHubUrl(audit.source)) {
+        this.prepare(() => gitHubSource(audit.source))
+        return
+      }
       this.renderKeepingFocus()
-      this.$(el.closest('#preview') ? '#preview' : '#exclude').scrollIntoView({ block: 'nearest' })
+      this.$(this.pending ? '#preview' : '#exclude').scrollIntoView({ block: 'nearest' })
     })
     this.on('change', '#include-deps', (_e, el) => {
       this.includeDependencies = (el as HTMLInputElement).checked

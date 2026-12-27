@@ -104,6 +104,15 @@ export function suggestPackages(names: string[]): Suggestion[] {
   return names.map(name => ({ patterns: [`node_modules/${name}/`], count: 1, reason: 'dependency made for Node.js' }))
 }
 
+/** Counts again the files that suggestions concern among those still to scan, and drops the useless ones */
+export function recount(suggestions: Suggestion[], paths: string[]): Suggestion[] {
+  return suggestions.flatMap(s => {
+    if (s.patterns[0]!.startsWith('node_modules/')) return s
+    const count = paths.filter(excludeFilter(s.patterns.join('\n'))).length
+    return count ? { ...s, count } : []
+  })
+}
+
 /** Suggestions that the current exclusions do not include yet */
 export function remaining(suggestions: Suggestion[], exclude: string): Suggestion[] {
   const lines = new Set(exclude.split('\n').map(l => l.trim()))

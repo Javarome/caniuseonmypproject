@@ -81,6 +81,13 @@ export async function gitHubSource(input: string): Promise<AuditSource> {
   }
 }
 
+/** Browsers refuse to read files picked with an <input> once they are modified */
+export class ChangedError extends Error {
+  constructor() {
+    super('Some files changed since the folder was picked: pick it again.')
+  }
+}
+
 /** Files picked with <input type="file" webkitdirectory> */
 export function localSource(fileList: FileList): AuditSource {
   const byPath = new Map<string, File>()
@@ -93,7 +100,13 @@ export function localSource(fileList: FileList): AuditSource {
   return {
     label: first?.webkitRelativePath.split('/')[0] ?? 'local folder',
     files: [...byPath].map(([path, f]) => ({ path, size: f.size })),
-    read: path => byPath.get(path)!.text(),
+    async read(path) {
+      try {
+        return await byPath.get(path)!.text()
+      } catch {
+        throw new ChangedError()
+      }
+    },
   }
 }
 
@@ -229,6 +242,7 @@ export async function runAudit(
           for (const specifier of stars) imports.push({ specifier, names: '*', via: 'import', file: file.path })
         }
       } catch (e) {
+        if (e instanceof ChangedError) throw e
         console.warn(e)
       }
       onProgress({ phase: 'Scanning files', done: ++done, total: selected.length })

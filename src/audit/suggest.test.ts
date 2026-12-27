@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isNodeOnly, remaining, suggestFromPaths, suggestNodeFiles } from './suggest'
+import { isNodeOnly, recount, remaining, suggestFromPaths, suggestNodeFiles } from './suggest'
 import { excludeFilter } from './filter'
 import { runAudit } from './sources'
 
@@ -26,6 +26,10 @@ describe('exclusion suggestions', () => {
     expect(patterns(list)).toEqual([['/build/'], ['/src/[c].ts']])
     expect(excludeFilter('/src/[c].ts')('src/[c].ts')).toBe(true)
     expect(remaining(list, '/build/\n*.css')).toHaveLength(1)
+  })
+  it('counts again what is left', () => {
+    const list = suggestNodeFiles(['build/a.ts', 'build/b.ts', 'c.ts'], ['build/a.ts', 'build/b.ts', 'c.ts'])
+    expect(recount(list, ['build/a.ts', 'd.ts'])).toMatchObject([{ patterns: ['/build/'], count: 1 }])
   })
   it('comes with audits', async () => {
     const files: Record<string, string> = {
