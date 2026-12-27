@@ -87,6 +87,8 @@ export interface AuditRecord {
   source: string
   /** Base URL to link files (GitHub blob URL), if any */
   blobUrl?: string
+  /** Commit audited, for a GitHub repository */
+  commit?: string
   /** Timestamp (ms) */
   date: number
   filesScanned: number

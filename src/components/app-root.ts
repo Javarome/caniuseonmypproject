@@ -1,7 +1,10 @@
+import { checkRepo, type RepoChange } from '../audit/freshness'
+import { parseGitHubUrl } from '../audit/sources'
 import { store } from '../state/store'
 import { esc } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
+import type { AuditView } from './audit-view'
 import './audit-view'
 import './browser-view'
 import './feature-detail'
@@ -10,6 +13,9 @@ import './project-editor'
 
 /** When there is no room for the project beside the views */
 const NARROW = '(max-width: 860px)'
+
+/** Between two checks of the same repository: GitHub allows 60 requests per hour */
+const CHECK_INTERVAL = 10 * 60_000
 
 /** Application shell: header, project panel and the feature list or detail, routed by URL hash */
 export class AppRoot extends Component {
@@ -27,6 +33,9 @@ export class AppRoot extends Component {
     nav a:hover { color: var(--text); text-decoration: none; }
     nav a[aria-current=page] { color: var(--accent); border-bottom-color: var(--accent); }
     nav .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
+    .changed:empty { display: none; }
+    .changed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.75rem; padding: 0.6rem 0.85rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); font-size: 0.9rem; }
+    .changed span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
     footer { font-size: 0.8rem; color: var(--muted); text-align: center; padding: 1rem 0 0.5rem; }
     /* The project becomes a tab, before the others */
     @media ${NARROW} {
@@ -42,6 +51,59 @@ export class AppRoot extends Component {
 
   protected update() {
     this.renderNav()
+    this.renderChange()
+    this.checkRepo()
+  }
+
+  /** Last check of each audit: a new audit is another key */
+  private checks = new Map<string, { time: number; change?: RepoChange }>()
+  /** Commits the user does not want to audit now, or that are being audited */
+  private dismissed = new Set<string>()
+
+  private get auditKey(): string {
+    const { id, audit, exclude } = store.project
+    return `${id} ${audit?.date} ${exclude ?? ''}`
+  }
+
+  /** Looks for changes in the repository of the current project, at most every few minutes */
+  private async checkRepo() {
+    const { audit, exclude } = store.project
+    if (!audit || !parseGitHubUrl(audit.source) || document.hidden) return
+    const key = this.auditKey
+    const last = this.checks.get(key)
+    if (last && Date.now() - last.time < CHECK_INTERVAL) return
+    const check = { time: Date.now(), change: last?.change }
+    this.checks.set(key, check)
+    try {
+      check.change = await checkRepo(audit, exclude)
+    } catch {
+      // Offline, rate limit, repository gone: not worth disturbing, an audit will tell
+      return
+    }
+    this.renderChange()
+  }
+
+  private renderChange() {
+    const bar = this.root.querySelector('.changed')
+    if (!bar) return
+    const { audit, name } = store.project
+    const change = this.checks.get(this.auditKey)?.change
+    if (!audit || !change || this.dismissed.has(`${store.project.id} ${change.commit}`)) return bar.replaceChildren()
+    const repo = parseGitHubUrl(audit.source)!
+    const url = `https://github.com/${repo.owner}/${repo.repo}/${audit.commit ? `compare/${audit.commit}...${change.commit}` : `commit/${change.commit}`}`
+    const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
+    const details = [change.commits ? count(change.commits, 'commit') : '', change.files ? `${count(change.files.length, 'file')} to audit` : ''].filter(Boolean).join(', ')
+    const listed = change.files?.slice(0, 20).join('\n') ?? ''
+    bar.innerHTML = `
+      <span>The code of <strong>${esc(name)}</strong> <a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(listed || 'See the changes on GitHub')}">changed on GitHub</a> since its audit${details ? ` (${details})` : ''}.</span>
+      <button class="primary" id="refresh-audit">${icon('search')} Update the audit</button>
+      <button id="dismiss-change">Not now</button>`
+  }
+
+  private dismissChange() {
+    const change = this.checks.get(this.auditKey)?.change
+    if (change) this.dismissed.add(`${store.project.id} ${change.commit}`)
+    this.renderChange()
   }
 
   private renderNav() {
@@ -67,7 +129,7 @@ export class AppRoot extends Component {
       <div class="layout">
         <nav aria-label="Views"></nav>
         <aside><ciu-project-editor></ciu-project-editor><ciu-projects-io></ciu-projects-io></aside>
-        <main id="view"></main>
+        <main><div class="changed" role="status"></div><div id="view"></div></main>
       </div>
       <footer>
         Live data from <a href="https://caniuse.com" target="_blank" rel="noopener">caniuse.com</a> by Alexis Deveria
@@ -80,10 +142,19 @@ export class AppRoot extends Component {
     `
     this.route = undefined
     this.routeChanged()
+    this.checkRepo()
   }
 
   protected wire() {
     window.addEventListener('hashchange', () => this.routeChanged())
+    document.addEventListener('visibilitychange', () => this.checkRepo())
+    this.on('click', '#dismiss-change', () => this.dismissChange())
+    this.on('click', '#refresh-audit', () => {
+      this.dismissChange()
+      location.hash = '#/audit'
+      this.routeChanged()
+      this.root.querySelector<AuditView>('ciu-audit-view')?.refresh()
+    })
     this.narrow.addEventListener('change', () => this.renderNav())
   }
 

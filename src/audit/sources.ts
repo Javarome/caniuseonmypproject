@@ -15,6 +15,8 @@ export interface AuditSource {
   label: string
   /** Base URL to link a file at a line, if browsable */
   blobUrl?: string
+  /** Commit the files come from */
+  commit?: string
   files: { path: string; size: number }[]
   read(path: string): Promise<string>
   truncated?: boolean
@@ -45,36 +47,45 @@ export function parseGitHubUrl(input: string): { owner: string; repo: string; re
   return { owner: m[1]!, repo: m[2]!, ref: m[3], path: m[4] }
 }
 
-async function githubJson(url: string) {
+export async function githubJson(url: string) {
   const res = await fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
   if (res.status === 403 || res.status === 429) {
     const reset = res.headers.get('x-ratelimit-reset')
     const when = reset ? ` Try again after ${new Date(Number(reset) * 1000).toLocaleTimeString()}.` : ''
     throw new Error(`GitHub API rate limit reached (60 requests/hour without sign-in).${when}`)
   }
+  if (res.status === 422) throw new Error('Branch not found in this repository.')
+  if (res.status === 409) throw new Error('This repository is empty.')
   if (res.status === 404) throw new Error('Repository not found (it must be public).')
   if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
   return res.json()
+}
+
+/** The latest commit of a branch, or of the default one */
+export async function gitHubCommit({ owner, repo, ref }: { owner: string; repo: string; ref?: string }): Promise<{ sha: string; tree: string; date: number }> {
+  const { sha, commit } = await githubJson(`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(ref ?? 'HEAD')}`)
+  return { sha, tree: commit.tree.sha, date: Date.parse(commit.committer.date) }
 }
 
 export async function gitHubSource(input: string): Promise<AuditSource> {
   const parsed = parseGitHubUrl(input)
   if (!parsed) throw new Error('Enter a GitHub repository URL, e.g. https://github.com/owner/repo')
   const { owner, repo } = parsed
-  const api = `https://api.github.com/repos/${owner}/${repo}`
-  const ref = parsed.ref ?? (await githubJson(api)).default_branch
-  const tree = await githubJson(`${api}/git/trees/${encodeURIComponent(ref)}?recursive=1`)
+  // Everything is read from one commit: files may be pushed during the audit, and links must keep pointing to the right lines
+  const commit = await gitHubCommit(parsed)
+  const tree = await githubJson(`https://api.github.com/repos/${owner}/${repo}/git/trees/${commit.tree}?recursive=1`)
   const prefix = parsed.path ? `${parsed.path.replace(/\/$/, '')}/` : ''
   const files = (tree.tree as { path: string; type: string; size?: number }[])
     .filter(e => e.type === 'blob' && e.path.startsWith(prefix))
     .map(e => ({ path: e.path, size: e.size ?? 0 }))
   return {
-    label: `github.com/${owner}/${repo}${parsed.ref ? `/tree/${ref}` : ''}${parsed.path ? `/${parsed.path}` : ''}`,
-    blobUrl: `https://github.com/${owner}/${repo}/blob/${ref}/`,
+    label: `github.com/${owner}/${repo}${parsed.ref ? `/tree/${parsed.ref}` : ''}${parsed.path ? `/${parsed.path}` : ''}`,
+    blobUrl: `https://github.com/${owner}/${repo}/blob/${commit.sha}/`,
+    commit: commit.sha,
     files,
     truncated: tree.truncated,
     async read(path) {
-      const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}`)
+      const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${path.split('/').map(encodeURIComponent).join('/')}`)
       if (!res.ok) throw new Error(`Could not read ${path} (${res.status})`)
       return res.text()
     },

@@ -634,6 +634,18 @@ export class AuditView extends Component {
     }
   }
 
+  /** Audits the repository again as it was audited, showing the files first only if there are now too many */
+  async refresh() {
+    const audit = store.project.audit
+    if (this.running || !audit || !parseGitHubUrl(audit.source)) return
+    this.sourceDraft = undefined
+    this.includeDependencies = !!audit.dependencies
+    await this.prepare(() => gitHubSource(audit.source))
+    if (this.pending?.project !== store.project.id) return
+    const { files, skipped } = selectFiles(this.pending.source, this.exclude)
+    if (files.length && (!skipped || audit.skipped)) await this.audit(this.pending.source)
+  }
+
   private async pickFolder() {
     if (!window.showDirectoryPicker) return this.$<HTMLInputElement>('#folder').click()
     let folder: FileSystemDirectoryHandle
@@ -678,6 +690,7 @@ export class AuditView extends Component {
       store.setAudit({
         source: source.label,
         blobUrl: source.blobUrl,
+        commit: source.commit,
         date: Date.now(),
         filesScanned: result.filesScanned,
         skipped: result.skipped,

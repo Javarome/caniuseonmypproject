@@ -47,6 +47,8 @@ caniuse.com tells you whether a feature is available *in general*.
   which reads `node_modules` only for the packages needed; others confirm the file count of the whole folder first.
   A menu on each feature corrects the audit (false positive, missed feature) or settles its gaps (handled, accepted), and survives
   later audits. Everything runs in the browser (GitHub API, 2 requests per audit).
+- **Told when the repository changed** since its audit, in files the audit reads: one click updates it. Checked when the project is
+  open, at most every 10 minutes (GitHub API, 1 or 2 requests).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
 ## Development

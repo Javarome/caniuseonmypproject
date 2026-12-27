@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testDb } from '../test-db'
 import type { CaniuseDb } from '../data/types'
 import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
 import { detectTooling, isScannable, Scanner, stripComments, selectOccurrences } from './scan'
 import { codeFirst, excludeFilter, excludePackageFilter, largestGroups } from './filter'
+import { checkRepo } from './freshness'
+import type { AuditRecord } from '../data/types'
 import { parseGitHubUrl, runAudit, selectFiles } from './sources'
 import { folderSource } from './folder'
 import { rulesFromDb } from './bcd-rules'
@@ -266,6 +268,40 @@ describe('files to scan', () => {
     const result = await runAudit(source, () => {}, [], { dependencies: true })
     expect(result.dependencies?.packages.map(p => p.name)).toEqual(['lib'])
     expect(opened).toEqual(['lib'])
+  })
+})
+
+describe('repository changes', () => {
+  const audit = (extra: object) => ({ source: 'github.com/a/b', date: 1000, commit: 'old', filesScanned: 1, skipped: 0, findings: [], tooling: { transpilers: [], prefixers: [], polyfills: [] }, ...extra }) as AuditRecord
+  const answer = (sha: string, compare?: object) =>
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.includes('/compare/')
+        ? new Response(JSON.stringify(compare ?? {}), { status: compare ? 200 : 404 })
+        : new Response(JSON.stringify({ sha, commit: { tree: { sha: 't' }, committer: { date: new Date(5000).toISOString() } } })),
+    )
+  const ahead = (...names: string[]) => ({ status: 'ahead', total_commits: 2, files: names.map(filename => ({ filename })) })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('tells the changed files that an audit reads', async () => {
+    answer('new', ahead('src/a.ts', 'README.md', 'package-lock.json', 'old/b.html'))
+    expect(await checkRepo(audit({}), '*.html')).toEqual({ commit: 'new', commits: 2, files: ['src/a.ts', 'package-lock.json'] })
+  })
+  it('stays quiet when nothing relevant changed', async () => {
+    answer('old')
+    expect(await checkRepo(audit({}))).toBeUndefined()
+    answer('new', ahead('README.md'))
+    expect(await checkRepo(audit({}))).toBeUndefined()
+    answer('new', ahead('docs/a.ts'))
+    expect(await checkRepo(audit({ source: 'github.com/a/b/tree/dev/web' }))).toBeUndefined()
+  })
+  it('tells a change without details when they are unknown', async () => {
+    answer('new')
+    expect(await checkRepo(audit({}))).toEqual({ commit: 'new' })
+    expect(await checkRepo(audit({ commit: undefined }))).toEqual({ commit: 'new' })
+    expect(await checkRepo(audit({ commit: undefined, date: 9000 }))).toBeUndefined()
+  })
+  it('ignores local folders', async () => {
+    expect(await checkRepo(audit({ source: 'folder' }))).toBeUndefined()
   })
 })
 
