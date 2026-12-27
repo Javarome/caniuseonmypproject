@@ -41,7 +41,8 @@ caniuse.com tells you whether a feature is available *in general*.
 
   Everything is scanned by default (up to 2,000 files, styles and scripts first); each project can **exclude files** with
   `.gitignore`-like patterns, e.g. `*.html` for the thousands of pages of a static site, or
-  `node_modules/name/` for a dependency that does not reach browsers. The files to scan are **shown for approval** first,
+  `node_modules/name/` for a dependency that does not reach browsers. Exclusions are **suggested** too: saved web pages, files ignored by
+  Git, compiled files, examples, and code importing Node.js modules. The files to scan are **shown for approval** first,
   and update as the exclusions are edited. In Chromium browsers a local folder is opened with `showDirectoryPicker()`,
   which reads `node_modules` only for the packages needed; others confirm the file count of the whole folder first.
   False positives can be dismissed; everything runs in the browser (GitHub API, 2 requests per audit).

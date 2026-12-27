@@ -9,7 +9,7 @@ declare global {
 }
 
 /** Files read to know the project rather than scanned */
-const CONFIG = /^(package\.json|\.browserslistrc|\.npmrc|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/
+const CONFIG = /^(package\.json|\.browserslistrc|\.npmrc|\.gitignore|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/
 
 async function subfolder(root: FileSystemDirectoryHandle, path: string): Promise<FileSystemDirectoryHandle | undefined> {
   let dir = root

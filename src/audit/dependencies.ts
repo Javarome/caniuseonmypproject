@@ -11,6 +11,7 @@ import {
   type Manifest,
   type Names,
 } from './modules'
+import { isNodeOnly, MAY_BE_NODE } from './suggest'
 import { LANG_BY_EXTENSION } from './rules'
 import type { CachedModule, PackageRecord, ScanCache } from './cache'
 import { CompiledRules, extensionOf, Scanner, scanFile, stripComments, type FileScan, type PackageFindings } from './scan'
@@ -41,6 +42,8 @@ export interface DependenciesReport {
   notImported: string[]
   /** Lockfile giving the exact versions, if any */
   lockfile?: string
+  /** Packages that look made for Node.js, unless only such packages import them */
+  nodeOnly?: string[]
   /** The file count limit was reached */
   truncated?: boolean
 }
@@ -180,6 +183,19 @@ class Walker {
   /** Polyfill packages reached: they implement features rather than needing them */
   polyfills = new Set<string>()
   truncated = false
+  /** Imports of undeclared modules by package, which may be Node.js ones */
+  private builtins = new Map<string, ImportRef[]>()
+  /** Packages importing each package ("" for the project) */
+  private importers = new Map<string, Set<string>>()
+
+  private importedBy(name: string, importer: string) {
+    this.importers.set(name, (this.importers.get(name) ?? new Set()).add(importer))
+  }
+
+  nodeOnly(): string[] {
+    const found = new Set([...this.builtins].filter(([, refs]) => isNodeOnly(refs)).map(([name]) => name))
+    return [...found].filter(name => [...(this.importers.get(name) ?? [''])].some(i => !found.has(i))).sort()
+  }
 
   constructor(private input: DependenciesInput) {
     this.fetcher = input.fetcher ?? fetchText
@@ -199,6 +215,7 @@ class Walker {
     const owner = owners.find(m => target.name in allDependencies(m.manifest))
     if (!owner) return
     this.imported.add(target.name)
+    this.importedBy(target.name, '')
     const pkg = await this.install(target.name, allDependencies(owner.manifest)[target.name], { path: owner.dir })
     if (!pkg) return
     this.direct.add(pkg.id)
@@ -416,6 +433,7 @@ class Walker {
         specifier = mapped
       }
     }
+    if (ref.via !== 'css' && MAY_BE_NODE.test(`'${specifier}'`)) this.builtins.set(pkg.name, [...(this.builtins.get(pkg.name) ?? []), { ...ref, specifier }])
     const target = splitSpecifier(specifier.replace(/^~/, ''))
     if (!target || this.ownNames.has(target.name)) return
     if (target.name === pkg.name) return this.enter(pkg, target.subpath, ref.names, ref.via)
@@ -436,6 +454,7 @@ class Walker {
         range = peerDependencies[target.name]
       }
     }
+    this.importedBy(target.name, pkg.name)
     const dep = await this.install(target.name, range, from)
     if (dep) await this.enter(dep, target.subpath, ref.names, ref.via)
   }
@@ -470,6 +489,7 @@ export async function auditDependencies(
       unresolved: [...walker.unresolved].map(([name, reason]) => ({ name, reason })).sort((a, b) => a.name.localeCompare(b.name)),
       notImported: [...declared].filter(n => !walker.imported.has(n) && !ownNames.has(n) && !n.startsWith('@types/')).sort(),
       lockfile: input.lockfile?.file,
+      nodeOnly: walker.nodeOnly(),
       truncated: walker.truncated || undefined,
     },
     findings: scanned.map(({ pkg, scanner }) => ({ id: pkg.id, url: viewUrl(pkg), findings: scanner.results(input.dependencyNames, polyfills).filter(f => !BUNDLED_AWAY.has(f.feature)) })),

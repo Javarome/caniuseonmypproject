@@ -2,9 +2,10 @@ import { rulesFromDb } from '../audit/bcd-rules'
 import type { Occurrence } from '../audit/scan'
 import { compareTargets, workingQuery, workingRange, type AgentReality, type Reality } from '../audit/reality'
 import { excludePackageFilter } from '../audit/filter'
+import { remaining, type Suggestion } from '../audit/suggest'
 import { folderSource } from '../audit/folder'
 import { extensionOf } from '../audit/scan'
-import { gitHubSource, localSource, parseGitHubUrl, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
+import { gitHubSource, localSource, parseGitHubUrl, prepareSource, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
 import { editQuery } from '../data/picker'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
 import type { AuditRecord, Target } from '../data/types'
@@ -45,7 +46,8 @@ export class AuditView extends Component {
     .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
     .preview { border: 1px solid var(--accent); border-radius: 6px; padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.9rem; }
     .preview ul { margin: 0.4rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; font-family: var(--mono); font-size: 0.78rem; overflow-wrap: anywhere; }
-    .preview .suggestions button { font-size: 0.8rem; }
+    .preview .suggestions button, .suggested button { font-size: 0.8rem; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+    .card ul.suggested { list-style: none; margin: 0.4rem 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; max-height: none; font: inherit; font-size: 0.85rem; }
     .progress { font-size: 0.85rem; color: var(--muted); }
     progress { width: 100%; accent-color: var(--accent); }
     .head { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; align-items: baseline; }
@@ -168,7 +170,9 @@ export class AuditView extends Component {
   private renderPreview(): string {
     if (this.running || this.pending?.project !== store.project.id) return ''
     const { source } = this.pending
-    const { files, skipped, excluded, largest } = selectFiles(source, this.exclude)
+    const selection = selectFiles(source, this.exclude)
+    const { files, skipped, excluded, largest } = selection
+    const fromAudit = store.project.audit?.source === source.label ? store.project.audit.suggestions ?? [] : []
     const count = (n: number, what = 'file') => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
     const types = new Map<string, number>()
     for (const f of files) types.set(extensionOf(f.path), (types.get(extensionOf(f.path)) ?? 0) + 1)
@@ -176,7 +180,8 @@ export class AuditView extends Component {
     const noDependency = excludePackageFilter(this.exclude)('any-package')
     const total = files.length + skipped
     // Only worth it for large audits, and a pattern matching everything would leave nothing to scan
-    const suggestions = total > 100 ? largest.filter(g => g.count < total) : []
+    const groups = total > 100 ? largest.filter(g => g.count < total) : []
+    const suggestions = remaining([...selection.suggestions, ...fromAudit], this.exclude)
     return `<div class="preview">
       <div><strong>${count(files.length)} to scan</strong> in ${esc(source.label)}${
         files.length
@@ -196,7 +201,8 @@ export class AuditView extends Component {
             ? 'Your patterns exclude <code>node_modules</code>: no dependency will be audited.'
             : 'The code these files import from dependencies will be scanned too; how much is only known while scanning.'
       }</div>
-      ${suggestions.length ? `<div class="row suggestions"><span class="muted">Exclude</span>${suggestions.map(g => `<button data-exclude="${esc(g.pattern)}">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
+      ${this.renderSuggestions(suggestions)}
+      ${groups.length ? `<div class="row suggestions"><span class="muted">Largest groups</span>${groups.map(g => `<button data-exclude="${esc(g.pattern)}">${icon('eyeOff')} ${esc(g.pattern)} (${g.count.toLocaleString()})</button>`).join('')}</div>` : ''}
       ${
         files.length
           ? `<details id="files-details" ${this.filesOpen ? 'open' : ''}><summary>Show the files</summary><ul>${files
@@ -210,6 +216,16 @@ export class AuditView extends Component {
         <button id="cancel-audit">Cancel</button>
       </div>
     </div>`
+  }
+
+  private renderSuggestions(suggestions: Suggestion[]): string {
+    if (!suggestions.length) return ''
+    const name = ({ patterns }: Suggestion) => (patterns.length > 3 ? `${patterns.slice(0, 2).join(', ')} and ${patterns.length - 2} more` : patterns.join(', '))
+    return `<div><strong>Probably not worth scanning:</strong>
+      <ul class="suggested">${suggestions
+        .map(s => `<li><button data-exclude="${esc(s.patterns.join('\n'))}" title="${esc(s.patterns.join('\n'))}">${icon('eyeOff')} ${esc(name(s))}</button> <span class="muted">${s.patterns[0]!.startsWith('node_modules/') ? '' : `${s.count.toLocaleString()} file${s.count > 1 ? 's' : ''}: `}${esc(s.reason)}</span></li>`)
+        .join('')}</ul>
+      ${suggestions.length > 1 ? `<button data-exclude="${esc(suggestions.flatMap(s => s.patterns).join('\n'))}">${icon('eyeOff')} Exclude all of these</button>` : ''}</div>`
   }
 
   private updatePreview() {
@@ -408,6 +424,11 @@ export class AuditView extends Component {
       list.push({ severity: 'info', html: 'No Browserslist configuration found in the code: its build tools (if any) use their default targets, which may differ from the project\'s.' })
     }
 
+    const suggested = remaining(audit?.suggestions ?? [], this.exclude)
+    if (suggested.length) {
+      list.push({ severity: 'info', html: `Some of the audited code does not seem made for browsers. Exclude it if so, then audit again.${this.renderSuggestions(suggested)}` })
+    }
+
     // Features breaking targeted versions
     const broken = reality.agents.flatMap(a => a.broken.map(v => ({ ...v, agent: a.agent })))
     if (broken.length) {
@@ -598,7 +619,7 @@ export class AuditView extends Component {
     this.progress = { phase: 'Listing files' }
     this.renderKeepingFocus()
     try {
-      this.pending = { project, source: await load() }
+      this.pending = { project, source: await prepareSource(await load()) }
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -659,6 +680,7 @@ export class AuditView extends Component {
         skipped: result.skipped,
         excluded: result.excluded || undefined,
         largest: result.largest,
+        suggestions: result.suggestions,
         truncated: source.truncated,
         declaredQuery: result.declaredQuery,
         declaredQueryFile: result.declaredQueryFile,
@@ -714,7 +736,7 @@ export class AuditView extends Component {
       this.excludeOpen = !this.$<HTMLDetailsElement>('#exclude-details').open
     })
     this.on('click', '[data-exclude]', (_e, el) => {
-      this.excludeDraft = { project: store.project.id, text: [this.exclude.trim(), el.dataset.exclude].filter(Boolean).join('\n') }
+      this.excludeDraft = { project: store.project.id, text: [...new Set([...this.exclude.trim().split('\n'), ...el.dataset.exclude!.split('\n')])].filter(Boolean).join('\n') }
       this.renderKeepingFocus()
       this.$(el.closest('#preview') ? '#preview' : '#exclude').scrollIntoView({ block: 'nearest' })
     })

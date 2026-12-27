@@ -5,6 +5,7 @@ import { browserCache } from './cache'
 import { codeFirst, excludeFilter, excludePackageFilter, largestGroups, type FileGroup } from './filter'
 import { LOCKFILES, parseLockfile } from './lockfiles'
 import { parseModule } from './modules'
+import { isNodeOnly, MAY_BE_NODE, suggestFromPaths, suggestNodeFiles, suggestPackages, type Suggestion } from './suggest'
 import { LANG_BY_EXTENSION } from './rules'
 import { CompiledRules, detectTooling, EXCLUDED_DIR, extensionOf, isScannable, mergeFindings, Scanner, stripComments, type ScanResult } from './scan'
 
@@ -17,6 +18,8 @@ export interface AuditSource {
   files: { path: string; size: number }[]
   read(path: string): Promise<string>
   truncated?: boolean
+  /** Content of the root .gitignore */
+  gitignore?: string
   /** Files (and sizes) of a package installed in a folder, when they are not among the files above */
   packageFiles?(path: string): Promise<Map<string, number> | undefined>
 }
@@ -140,6 +143,14 @@ export interface Selection {
   excluded: number
   /** What to exclude first to scan less */
   largest: FileGroup[]
+  /** What is probably not worth scanning */
+  suggestions: Suggestion[]
+}
+
+/** Reads what the selection of files needs beyond their names */
+export async function prepareSource(source: AuditSource): Promise<AuditSource> {
+  if (source.files.some(f => f.path === '.gitignore')) source.gitignore = await source.read('.gitignore').catch(() => undefined)
+  return source
 }
 
 /** Chooses the project's files to scan, without reading them */
@@ -153,6 +164,7 @@ export function selectFiles(source: AuditSource, exclude?: string): Selection {
     skipped: candidates.length - files.length,
     excluded: scannable.length - candidates.length,
     largest: largestGroups(candidates.map(f => f.path)),
+    suggestions: suggestFromPaths(candidates.map(f => f.path), source.files.map(f => f.path), source.gitignore),
   }
 }
 
@@ -168,7 +180,7 @@ export async function runAudit(
   onProgress: (p: Progress) => void,
   extraRules: DynamicRule[] = [],
   options: AuditOptions = {},
-): Promise<ScanResult & { skipped: number; excluded: number; largest?: FileGroup[] }> {
+): Promise<ScanResult & { skipped: number; excluded: number; largest?: FileGroup[]; suggestions: Suggestion[] }> {
   onProgress({ phase: 'Reading project configuration' })
   const pkgPath = rootConfig(source.files, 'package.json')
   const rcPath = rootConfig(source.files, '.browserslistrc')
@@ -198,6 +210,7 @@ export async function runAudit(
   const rules = new CompiledRules(extraRules)
   const scanner = new Scanner(rules)
   const imports: OwnImport[] = []
+  const nodeFiles: string[] = []
   let done = 0
   let next = 0
   const worker = async () => {
@@ -206,9 +219,11 @@ export async function runAudit(
       try {
         const content = await source.read(file.path)
         scanner.scan(file.path, content)
-        if (options.dependencies) {
-          const lang = LANG_BY_EXTENSION[extensionOf(file.path)]!
+        const lang = LANG_BY_EXTENSION[extensionOf(file.path)]!
+        const mayBeNode = lang === 'js' && MAY_BE_NODE.test(content)
+        if (options.dependencies || mayBeNode) {
           const { imports: refs, reexports, stars } = parseModule(stripComments(content, lang), lang)
+          if (mayBeNode && isNodeOnly(refs)) nodeFiles.push(file.path)
           for (const ref of refs) imports.push({ ...ref, file: file.path })
           for (const r of reexports) imports.push({ specifier: r.specifier, names: r.local === '*' ? '*' : [r.local], via: 'import', file: file.path })
           for (const specifier of stars) imports.push({ specifier, names: '*', via: 'import', file: file.path })
@@ -231,6 +246,7 @@ export async function runAudit(
     skipped,
     excluded,
     largest: skipped ? largest : undefined,
+    suggestions: [...suggestNodeFiles(nodeFiles, source.files.map(f => f.path).filter(isScannable)), ...suggestPackages(dependencies?.report.nodeOnly ?? [])],
   }
 }
 

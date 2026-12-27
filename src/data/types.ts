@@ -1,5 +1,6 @@
 import type { DependenciesReport } from '../audit/dependencies'
 import type { FileGroup } from '../audit/filter'
+import type { Suggestion } from '../audit/suggest'
 import type { Finding, Tooling } from '../audit/scan'
 
 /** Compact caniuse data as produced by scripts/build-data.mjs */
@@ -93,6 +94,8 @@ export interface AuditRecord {
   excluded?: number
   /** Largest groups of files, when some were skipped */
   largest?: FileGroup[]
+  /** What the audit found to be probably not for browsers */
+  suggestions?: Suggestion[]
   /** The GitHub file tree was truncated (very large repository) */
   truncated?: boolean
   /** Browserslist query found in the audited code */
