@@ -35,7 +35,7 @@ export function excludePackageFilter(patterns = ''): (name: string) => boolean {
 
 /** Styles and scripts first: when there are too many files, pages are the most repetitive ones */
 export function codeFirst<T extends { path: string }>(files: T[]): T[] {
-  const isPage = (f: T) => /^html?$/.test(extensionOf(f.path))
+  const isPage = (f: T) => isPagePath(f.path)
   return [...files.filter(f => !isPage(f)), ...files.filter(isPage)]
 }
 
@@ -45,16 +45,28 @@ export interface FileGroup {
   count: number
 }
 
-/** The file types and root folders with the most files, to suggest what to exclude */
-export function largestGroups(paths: string[], max = 4): FileGroup[] {
+/** Where the main code usually is */
+const SOURCE_FOLDER = /^\/(src|source|sources|app|apps|lib|libs|packages|modules|components|client|frontend|web|js|ts|css|styles|scripts)\/$/i
+const isPagePath = (path: string) => /^html?$/.test(extensionOf(path))
+
+/**
+ * The file types and root folders with the most files, to suggest what to exclude: pages, which are often repetitive,
+ * but not the project's code. Over the limit, other folders of code are suggested too, as something has to go.
+ */
+export function largestGroups(paths: string[], overLimit = false, max = 4): FileGroup[] {
   const counts = new Map<string, number>()
+  const pages = new Map<string, number>()
   for (const path of paths) {
     const patterns = [`*.${extensionOf(path)}`, ...(path.includes('/') ? [`/${path.split('/')[0]}/`] : [])]
-    for (const p of patterns) counts.set(p, (counts.get(p) ?? 0) + 1)
+    for (const p of patterns) {
+      counts.set(p, (counts.get(p) ?? 0) + 1)
+      if (isPagePath(path)) pages.set(p, (pages.get(p) ?? 0) + 1)
+    }
   }
   return [...counts]
     .map(([pattern, count]) => ({ pattern, count }))
-    .filter(g => g.count >= paths.length / 20)
+    .filter(g => g.count >= paths.length / 20 && !SOURCE_FOLDER.test(g.pattern))
+    .filter(g => (pages.get(g.pattern) ?? 0) > g.count / 2 || (overLimit && g.pattern.startsWith('/')))
     .sort((a, b) => b.count - a.count)
     .slice(0, max)
 }

@@ -188,6 +188,10 @@ describe('file filter', () => {
   it('suggests the largest groups, and scans pages last', () => {
     const paths = [...Array.from({ length: 30 }, (_, i) => `time/${i}.html`), 'a.js']
     expect(largestGroups(paths)).toEqual([{ pattern: '*.html', count: 30 }, { pattern: '/time/', count: 30 }])
+    // Not the main code
+    const code = [...Array.from({ length: 30 }, (_, i) => `src/${i}.ts`), ...Array.from({ length: 30 }, (_, i) => `legacy/${i}.js`)]
+    expect(largestGroups(code)).toEqual([])
+    expect(largestGroups(code, true)).toEqual([{ pattern: '/legacy/', count: 30 }])
     expect(codeFirst(paths.map(path => ({ path })))[0]!.path).toBe('a.js')
   })
   it('applies to audits', async () => {

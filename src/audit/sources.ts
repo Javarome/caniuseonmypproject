@@ -163,7 +163,7 @@ export function selectFiles(source: AuditSource, exclude?: string): Selection {
     files,
     skipped: candidates.length - files.length,
     excluded: scannable.length - candidates.length,
-    largest: largestGroups(candidates.map(f => f.path)),
+    largest: largestGroups(candidates.map(f => f.path), candidates.length > MAX_FILES),
     suggestions: suggestFromPaths(candidates.map(f => f.path), source.files.map(f => f.path), source.gitignore),
   }
 }
