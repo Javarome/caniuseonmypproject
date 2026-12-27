@@ -551,9 +551,7 @@ export class AuditView extends Component {
     const npmUrl = (id: string) => `https://www.npmjs.com/package/${id.replace(/@([^@]+)$/, '/v/$1')}`
     /** Links to the rows of the packages that import this one */
     const usedBy = (p: (typeof packages)[number]) => {
-      if (p.direct) return ''
-      // Older audits did not record them
-      if (!p.usedBy?.length) return '<div class="used-by">used by another dependency</div>'
+      if (!p.usedBy?.length) return ''
       const links = [...p.usedBy]
         .sort((a, b) => Number(listed.get(b)?.direct ?? false) - Number(listed.get(a)?.direct ?? false) || a.localeCompare(b))
         .map(id =>
@@ -576,11 +574,15 @@ export class AuditView extends Component {
         </tr>`,
         )
         .join('')}</tbody></table>`
+    // Older audits did not record which package uses another
+    const outdated = packages.some(p => !p.direct && !p.usedBy)
+    const onGitHub = !!parseGitHubUrl(audit.source)
     const withGaps = rows.filter(r => r.gaps.length)
     const others = rows.filter(r => !r.gaps.length)
     return `
         <h3>Runtime dependencies (${packages.length})</h3>
         <p class="small muted">Packages reached from the imports of the code, counting only the files a browser bundle would include.</p>
+        ${outdated ? `<p class="small">This audit was made before the site recorded which dependency uses another. <button id="${onGitHub ? 'update-audit' : 'update-folder'}" ${this.running ? 'disabled' : ''}>${icon(onGitHub ? 'search' : 'folder')} ${onGitHub ? 'Update the audit' : 'Audit the folder again…'}</button></p>` : ''}
         ${withGaps.length ? table(withGaps) : ''}
         ${others.length ? `<details ${withGaps.length ? '' : 'open'}><summary>${others.length} package${others.length > 1 ? 's' : ''} without gaps</summary>${table(others)}</details>` : ''}
     `
@@ -657,7 +659,7 @@ export class AuditView extends Component {
   }
 
   /** Audits the repository again as it was audited, showing the files first only if there are now too many */
-  async refresh() {
+  async refresh(tab?: AuditTab) {
     const audit = store.project.audit
     if (this.running || !audit || !parseGitHubUrl(audit.source)) return
     this.sourceDraft = undefined
@@ -665,7 +667,7 @@ export class AuditView extends Component {
     await this.prepare(() => gitHubSource(audit.source))
     if (this.pending?.project !== store.project.id) return
     const { files, skipped } = selectFiles(this.pending.source, this.exclude)
-    if (files.length && (!skipped || audit.skipped)) await this.audit(this.pending.source)
+    if (files.length && (!skipped || audit.skipped)) await this.audit(this.pending.source, tab)
   }
 
   private async pickFolder() {
@@ -687,7 +689,7 @@ export class AuditView extends Component {
     )
   }
 
-  private async audit(source: AuditSource) {
+  private async audit(source: AuditSource, tab: AuditTab = 'reality') {
     this.pending = undefined
     const exclude = this.exclude.trim()
     if (exclude !== (store.project.exclude ?? '')) store.update({ exclude: exclude || undefined })
@@ -707,7 +709,7 @@ export class AuditView extends Component {
         { dependencies: this.includeDependencies, exclude },
       )
       store.includeSyntax = undefined
-      store.ui.auditTab = 'reality'
+      store.ui.auditTab = tab
       this.sourceDraft = undefined
       store.setAudit({
         source: source.label,
@@ -742,7 +744,8 @@ export class AuditView extends Component {
       const url = this.$<HTMLInputElement>('#repo').value
       this.prepare(() => gitHubSource(url))
     })
-    this.on('click', '#pick-folder', () => this.pickFolder())
+    this.on('click', '#pick-folder, #update-folder', () => this.pickFolder())
+    this.on('click', '#update-audit', () => this.refresh('dependencies'))
     this.on('change', '#folder', (_e, el) => {
       const files = (el as HTMLInputElement).files
       if (files?.length) this.prepare(async () => localSource(files))
