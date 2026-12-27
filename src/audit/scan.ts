@@ -59,7 +59,10 @@ export interface ScanResult {
   dependencies?: DependenciesReport
 }
 
-const MAX_OCCURRENCES = 5
+/** Lines kept by file (cached scans were made with it) */
+const MAX_LINES = 5
+/** Occurrences kept by feature while scanning */
+const MAX_OCCURRENCES = 100
 const MAX_SNIPPET = 160
 
 export const EXCLUDED_DIR = /(^|\/)(node_modules|bower_components|dist|build|out|coverage|vendor|\.git|\.next|\.nuxt|\.svelte-kit|\.output|\.cache|__tests__|__mocks__|mocks|tests?|testing|spec|e2e|cypress|playwright|scripts|\.storybook)\//
@@ -246,7 +249,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
     if (f.kind === 'syntax' && rule.kind !== 'syntax') f.kind = rule.kind
     if (rule.kind === 'api' || rule.kind === 'syntax') f.hard = true
     f.count++
-    if (f.lines.length < MAX_OCCURRENCES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', index - starts[line - 1]!), line])
+    if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', index - starts[line - 1]!), line])
   }
   for (const rule of COMPILED) {
     if (!rule.lang.includes(lang)) continue
@@ -397,6 +400,20 @@ export interface PackageFindings {
 }
 
 const MAX_MITIGATIONS = 4
+
+/** The occurrences worth storing: every file (or dependency) first, then other lines of the same ones */
+export function selectOccurrences(occurrences: Occurrence[], maxOwn = 20, maxPackages = 10): Occurrence[] {
+  const pick = (list: Occurrence[], max: number) => {
+    const seen = new Set<string>()
+    const first = new Set(list.filter(o => {
+      const key = o.package ?? o.file
+      return !seen.has(key) && seen.add(key)
+    }))
+    const kept = new Set([...first, ...list.filter(o => !first.has(o))].slice(0, max))
+    return list.filter(o => kept.has(o))
+  }
+  return [...pick(occurrences.filter(o => !o.package), maxOwn), ...pick(occurrences.filter(o => o.package), maxPackages)]
+}
 
 /** Adds the findings of dependencies to those of the project's own code */
 export function mergeFindings(own: Finding[], packages: PackageFindings[]): Finding[] {

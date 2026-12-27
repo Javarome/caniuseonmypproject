@@ -1,10 +1,9 @@
 import { rulesFromDb } from '../audit/bcd-rules'
-import type { Occurrence } from '../audit/scan'
 import { compareTargets, workingQuery, workingRange, type AgentReality, type Reality } from '../audit/reality'
 import { excludePackageFilter } from '../audit/filter'
 import { recount, remaining, type Suggestion } from '../audit/suggest'
 import { folderSource } from '../audit/folder'
-import { extensionOf } from '../audit/scan'
+import { extensionOf, selectOccurrences } from '../audit/scan'
 import { gitHubSource, localSource, parseGitHubUrl, prepareSource, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
 import { editQuery } from '../data/picker'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
@@ -15,6 +14,7 @@ import { Component } from './base'
 import { browserUrl } from './browser-view'
 import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
+import { whereFound, whereFoundText } from './occurrence'
 import { supportBadge } from './verdict'
 
 type Severity = 'error' | 'warn' | 'info' | 'ok'
@@ -416,7 +416,7 @@ export class AuditView extends Component {
     const audit = project.audit
     const db = store.db
     const list: Warning[] = []
-    const title = (id: string) => `<a href="#/feature/${esc(id)}">${esc(db.features[id]?.title ?? id)}</a>`
+    const title = (id: string) => `<a href="#/feature/${esc(id)}" title="${esc(whereFoundText(id))}">${esc(db.features[id]?.title ?? id)}</a>`
     const usageOf = (ts: Target[]) =>
       ts.reduce((sum, t) => {
         const agent = db.agents[t.agent]
@@ -585,12 +585,6 @@ export class AuditView extends Component {
     const rows = inventory
       .map(id => ({ id, s: store.support(id), f: findings.get(id), origin: store.origin(id)! }))
       .sort((a, b) => ['unsupported', 'partial', 'unknown', 'supported'].indexOf(a.s.verdict) - ['unsupported', 'partial', 'unknown', 'supported'].indexOf(b.s.verdict) || title(a.id).localeCompare(title(b.id)))
-    const link = ({ file, line, package: pkg, url }: Occurrence) => {
-      const loc = `${file}:${line}`
-      const base = project.audit?.blobUrl
-      const href = pkg ? url : base && `${base}${file}#L${line}`
-      return href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`
-    }
     return `
         <div class="head">
           <h3>Inventory of ${esc(project.name)} (${inventory.length})</h3>
@@ -612,7 +606,7 @@ export class AuditView extends Component {
                   .map(m => `<span class="tag mitigation" title="${esc(describeMitigations([m]))}">${esc(MITIGATION_LABEL[m.type])}</span>`)
                   .join(' ')}</td>
               <td>${supportBadge(s)}</td>
-              <td class="occ hide-sm">${f && origin !== 'manual' ? `${link(f.occurrences[0]!)}${f.count > 1 ? ` <span class="muted">+${f.count - 1}</span>` : ''}` : '<span class="muted">—</span>'}</td>
+              <td class="occ hide-sm">${whereFound(id) || '<span class="muted">—</span>'}</td>
               <td class="actions">${
                 s.verdict !== 'supported' || (project.fallbacks ?? []).includes(id)
                   ? `<button data-fallback="${esc(id)}" aria-pressed="${(project.fallbacks ?? []).includes(id)}" title="The code has a fallback for browsers without this feature (progressive enhancement)">${icon('shield')} Fallback</button>`
@@ -628,7 +622,7 @@ export class AuditView extends Component {
           ignored.length
             ? `<details><summary>${ignored.length} dismissed feature${ignored.length > 1 ? 's' : ''}</summary>
             <table><tbody>${ignored
-              .map(id => `<tr><td><a href="#/feature/${esc(id)}">${esc(title(id))}</a></td><td class="occ hide-sm">${link(findings.get(id)!.occurrences[0]!)}</td><td class="actions"><button data-toggle="${esc(id)}">${icon('undo')} Restore</button></td></tr>`)
+              .map(id => `<tr><td><a href="#/feature/${esc(id)}">${esc(title(id))}</a></td><td class="occ hide-sm">${whereFound(id, findings.get(id))}</td><td class="actions"><button data-toggle="${esc(id)}">${icon('undo')} Restore</button></td></tr>`)
               .join('')}</tbody></table></details>`
             : ''
         }
@@ -712,7 +706,7 @@ export class AuditView extends Component {
         tooling: result.tooling,
         dependencies: result.dependencies,
         // Keep the stored audit small
-        findings: result.findings.map(f => ({ ...f, occurrences: [...f.occurrences.filter(o => !o.package).slice(0, 3), ...f.occurrences.filter(o => o.package).slice(0, 5)] })),
+        findings: result.findings.map(f => ({ ...f, occurrences: selectOccurrences(f.occurrences) })),
       })
       if (!result.filesScanned) this.error = result.excluded ? 'All the source files are excluded from the scan.' : 'No CSS, JavaScript/TypeScript or HTML source file found.'
     } catch (e) {

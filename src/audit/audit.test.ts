@@ -3,7 +3,7 @@ import { testDb } from '../test-db'
 import type { CaniuseDb } from '../data/types'
 import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
-import { detectTooling, isScannable, Scanner, stripComments } from './scan'
+import { detectTooling, isScannable, Scanner, stripComments, selectOccurrences } from './scan'
 import { codeFirst, excludeFilter, excludePackageFilter, largestGroups } from './filter'
 import { parseGitHubUrl, runAudit, selectFiles } from './sources'
 import { folderSource } from './folder'
@@ -74,6 +74,12 @@ describe('rules generated from MDN data', () => {
     const found = scanWith({ 'a.html': '<table bgcolor="#330000" border="5" width="777"><tr><td bgcolor="red"></td></tr></table>', 'a.css': '.a { filter: alpha(opacity=50) } .b { color: red }' })
     expect(Object.keys(found).filter(id => id.startsWith('wf-'))).toEqual([])
     expect(scanWith({ 'a.css': '.a { color: alpha(from red / 50%) }' })['wf-alpha']).toBeTruthy()
+  })
+  it('keeps where features are, showing as many files as possible', () => {
+    const at = (file: string, line: number, pkg?: string) => ({ file, line, snippet: '', package: pkg })
+    const all = [at('a', 1), at('a', 2), at('a', 3), at('b', 1), at('p/x', 1, 'p'), at('p/y', 1, 'p'), at('q/x', 1, 'q')]
+    expect(selectOccurrences(all, 3, 2).map(o => `${o.file}:${o.line}`)).toEqual(['a:1', 'a:2', 'b:1', 'p/x:1', 'q/x:1'])
+    expect(selectOccurrences(all)).toEqual(all)
   })
   it('detects feature detection of generated API rules', () => {
     const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })

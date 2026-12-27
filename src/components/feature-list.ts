@@ -5,6 +5,7 @@ import { store, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
+import { whereFound, whereFoundText } from './occurrence'
 import { sourceTags } from './source'
 import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL } from './verdict'
 
@@ -43,12 +44,13 @@ export class FeatureList extends Component {
     .title:hover { color: var(--accent); }
     .audit-tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0.05em 0.4em; vertical-align: middle; }
     .meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+    .where { grid-column: 2 / 4; overflow-wrap: anywhere; }
     .chip { font-size: 0.75rem; padding: 0.05em 0.5em; border-radius: 4px; white-space: nowrap; }
     .chip.prefix { background: var(--surface-2); color: var(--muted); }
     .right { display: flex; gap: 0.6rem; align-items: center; }
     @media (max-width: 560px) {
       li { grid-template-columns: auto 1fr; }
-      .right, .meta { grid-column: 2; }
+      .right, .meta, .where { grid-column: 2; }
     }
     .project-link { display: none; }
     @media (max-width: 860px) { .project-link { display: block; } .sticky { position: static; } }
@@ -132,7 +134,7 @@ export class FeatureList extends Component {
       .map(s => {
         const usage = s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage
         const share = usage > 0 ? percent(usage, s.targetedUsage) : '<0.1%'
-        return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
+        return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users${whereFoundText(s.id) ? `\n${esc(whereFoundText(s.id))}` : ''}">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
       })
       .join(' ')
     return `<div class="card summary"><span>${text}</span> ${problems}</div>`
@@ -147,6 +149,7 @@ export class FeatureList extends Component {
         const bad = a.targets.filter(t => t.level === a.level).map(t => t.version)
         return `<span class="chip l-${a.level}" title="${esc(LEVEL_LABEL[a.level])}">${esc(agent.abbr)} ${esc(formatVersions(agent.versions, bad))}</span>`
       })
+    const where = used ? whereFound(s.id) : ''
     const prefixed = s.agents.filter(a => a.prefix).map(a => store.db.agents[a.agent]!.abbr)
     if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
     return `
@@ -158,6 +161,7 @@ export class FeatureList extends Component {
           ${supportBadge(s)}
         </span>
         ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
+        ${where ? `<span class="where small muted">Found in ${where}</span>` : ''}
       </li>`
   }
 

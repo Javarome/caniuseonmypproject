@@ -5,6 +5,7 @@ import { Component } from './base'
 import { renderSolutions } from './browser-view'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
+import { occurrenceLink } from './occurrence'
 import { baselineLabel, fullTableLink } from './source'
 import { LEVEL_LABEL, supportBadge, verdictBadge } from './verdict'
 import type { Level } from '../data/support'
@@ -142,13 +143,9 @@ export class FeatureDetail extends Component {
               ${finding.packages ? `<p class="small">Used by ${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p>` : ''}
               ${store.mitigations(id).length ? `<p class="small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(store.mitigations(id)))}</p>` : ''}
               <ul class="evidence">${finding.occurrences
-                .map(o => {
-                  const loc = `${o.file}:${o.line}`
-                  const base = store.project.audit?.blobUrl
-                  const href = o.package ? o.url : base && `${base}${o.file}#L${o.line}`
-                  return `<li>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(loc)}</a>` : `<code>${esc(loc)}</code>`}<br><code>${esc(o.snippet)}</code></li>`
-                })
+                .map(o => `<li>${occurrenceLink(o)}<br><code>${esc(o.snippet)}</code></li>`)
                 .join('')}</ul>
+              ${finding.count > finding.occurrences.length ? `<p class="small muted">${finding.occurrences.length} of the ${finding.count.toLocaleString()} occurrences are listed.</p>` : ''}
             </section>`
           : ''
       }

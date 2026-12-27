@@ -5,6 +5,7 @@ import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
+import { whereFound } from './occurrence'
 
 export const browserUrl = (agent: string, version: string) => `#/browser/${encodeURIComponent(agent)}/${encodeURIComponent(version)}`
 
@@ -32,6 +33,7 @@ export class BrowserView extends Component {
     .top { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
     h2 { font-size: 1.4rem; }
     p { margin: 0; }
+    .where { overflow-wrap: anywhere; }
     select { width: auto; }
     .top label { display: inline-flex; gap: 0.5em; align-items: center; margin: 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
@@ -78,10 +80,8 @@ export class BrowserView extends Component {
     const total = store.checkedFeatures().ids.length
     const title = (id: string) => `<a href="#/feature/${esc(id)}">${esc(db.features[id]?.title ?? id)}</a>`
     const where = (id: string) => {
-      const f = project.audit?.findings.find(x => x.feature === id)
-      if (!f) return ''
-      const o = f.occurrences[0]
-      return `<br><span class="small muted">${f.onlyInPackages ? `in ${f.packages!.map(esc).join(', ')}` : o ? `${esc(o.file)}:${o.line}${f.count > 1 ? ` +${f.count - 1}` : ''}` : ''}</span>`
+      const found = whereFound(id)
+      return found && `<br><span class="small muted where">${found}</span>`
     }
     const row = (id: string) => `<tr><td>${title(id)}${where(id)}</td><td>${renderSolutions(id, directory)}</td>
       <td class="action"><button data-fallback="${esc(id)}" aria-pressed="false" title="The code works without this feature, or with a polyfill the audit does not see">${icon('shield')} Mark as handled</button></td></tr>`
@@ -123,17 +123,17 @@ export class BrowserView extends Component {
       }
       ${
         v.partial.length
-          ? `<section class="card"><h3>Partial support</h3><p class="small muted">These do not count as breaking the code: check their notes.</p><p>${v.partial.map(title).join(', ')}</p></section>`
+          ? `<section class="card"><h3>Partial support</h3><p class="small muted">These do not count as breaking the code: check their notes.</p>${v.partial.map(id => `<p>${title(id)}${where(id)}</p>`).join('')}</section>`
           : ''
       }
       ${
         v.mitigated.length
           ? `<section class="card"><h3>Missing, but handled by the code</h3><table><tbody>${v.mitigated
-              .map(id => `<tr><td>${title(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${(project.fallbacks ?? []).includes(id) ? `<button data-fallback="${esc(id)}">${icon('undo')} Undo</button>` : ''}</td></tr>`)
+              .map(id => `<tr><td>${title(id)}${where(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${(project.fallbacks ?? []).includes(id) ? `<button data-fallback="${esc(id)}">${icon('undo')} Undo</button>` : ''}</td></tr>`)
               .join('')}</tbody></table></section>`
           : ''
       }
-      ${v.unknown.length ? `<section class="card"><h3>No support data</h3><p>${v.unknown.map(title).join(', ')}</p></section>` : ''}
+      ${v.unknown.length ? `<section class="card"><h3>No support data</h3>${v.unknown.map(id => `<p>${title(id)}${where(id)}</p>`).join('')}</section>` : ''}
     `
   }
 
