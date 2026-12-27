@@ -7,7 +7,7 @@ import { Component } from './base'
 import { icon } from './icons'
 import { whereFoundText } from './occurrence'
 import { sourceTags } from './source'
-import { LEVEL_LABEL, supportBadge, VERDICT_ICON, VERDICT_LABEL } from './verdict'
+import { LEVEL_LABEL, supportBadge, supportFill, supportShares, VERDICT_ICON, VERDICT_LABEL } from './verdict'
 
 const PAGE = 100
 const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
@@ -134,7 +134,7 @@ export class FeatureList extends Component {
       .map(s => {
         const usage = s.verdict === 'unsupported' ? s.unsupportedUsage : s.partialUsage
         const share = usage > 0 ? percent(usage, s.targetedUsage) : '<0.1%'
-        return `<a href="#/feature/${esc(s.id)}" class="badge v-${s.verdict}" title="${esc(s.verdict === 'unsupported' ? 'Missing' : 'Partial')} for ${esc(share)} of the targeted users${whereFoundText(s.id) ? `\n${esc(whereFoundText(s.id))}` : ''}">${VERDICT_ICON[s.verdict]} ${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
+        return `<a href="#/feature/${esc(s.id)}" class="badge fill" style="${supportFill(s)}" title="${esc(supportShares(s))}${whereFoundText(s.id) ? `\n${esc(whereFoundText(s.id))}` : ''}">${esc(store.db.features[s.id]!.title)} <small>${esc(share)}</small></a>`
       })
       .join(' ')
     return `<div class="card summary"><span>${text}</span> ${problems}</div>`

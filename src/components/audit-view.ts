@@ -16,7 +16,7 @@ import { icon } from './icons'
 import { describeMitigations, MITIGATION_LABEL } from './mitigation'
 import { whereFound, whereFoundText } from './occurrence'
 import { renderTabs, TAB_STYLES, type Tab } from './tabs'
-import { supportBadge } from './verdict'
+import { supportBadge, supportFill, supportShares } from './verdict'
 
 type Severity = 'error' | 'warn' | 'info' | 'ok'
 
@@ -538,8 +538,8 @@ export class AuditView extends Component {
     rows.sort((a, b) => b.blocking.length - a.blocking.length || b.gaps.length - a.gaps.length || a.id.localeCompare(b.id))
     const chip = (id: string) => {
       const handled = store.mitigations(id).length > 0
-      const level = handled ? 'mitigated' : store.support(id).verdict === 'unsupported' ? 'l-n' : 'l-a'
-      return `<a class="chip ${level}" href="#/feature/${esc(id)}">${handled ? '✓ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
+      const s = store.support(id)
+      return `<a class="chip ${handled ? 'mitigated' : 'fill'}" ${handled ? '' : `style="${supportFill(s)}"`} title="${esc(supportShares(s))}" href="#/feature/${esc(id)}">${handled ? '✓ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
     }
     const table = (list: typeof rows) => `<table>
       <thead><tr><th>Package</th><th class="hide-sm">Files</th><th class="hide-sm">Features</th><th>Gaps in targeted versions</th></tr></thead>

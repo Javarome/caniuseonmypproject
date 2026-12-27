@@ -52,6 +52,11 @@ describe('featureSupport', () => {
     const s = featureSupport(db, 'flexbox', [{ agent: 'ie', version: '11' }])
     expect(s.verdict).toBe('partial')
   })
+  it('does not count prefixed versions as both supported and partial', () => {
+    const s = featureSupport(db, 'css-line-clamp', [{ agent: 'chrome', version: '120' }])
+    expect(s.partialUsage).toBe(s.targetedUsage)
+    expect(s.supportedUsage).toBe(0)
+  })
   it('computes since versions', () => {
     expect(supportedSince(db.agents.chrome!, db.features.flexbox!.stats.chrome)).toBe('29')
   })

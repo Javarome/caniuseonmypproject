@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FeatureSupport } from '../data/support'
-import { supportBadge } from './verdict'
+import { supportBadge, supportFill } from './verdict'
 
 const support = (changes: Partial<FeatureSupport>): FeatureSupport => ({
   id: 'x',
@@ -13,6 +13,14 @@ const support = (changes: Partial<FeatureSupport>): FeatureSupport => ({
   partialCount: 0,
   partialUsage: 0,
   ...changes,
+})
+
+describe('supportFill', () => {
+  it('fills chips from supported to missing, with gaps of 1px at least', () => {
+    expect(supportFill(support({}))).toBe('--fill: linear-gradient(to left, var(--n) calc(0px) calc(0px + max(1px, 1.25%)), var(--y-fill) calc(0px + max(1px, 1.25%)) calc(0px + max(1px, 1.25%) + 100%))')
+    expect(supportFill(support({ unsupportedUsage: 0 }))).toContain('max(1px, 0.00%)')
+    expect(supportFill(support({ supportedUsage: 0, unsupportedUsage: 40, partialCount: 1, partialUsage: 40 }))).toMatch(/--n-fill.*50.00%.*--a-fill.*50.00%/)
+  })
 })
 
 describe('supportBadge', () => {

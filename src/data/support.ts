@@ -79,7 +79,7 @@ export interface FeatureSupport {
   agents: AgentSupport[]
   /** Global usage share (%) of targeted versions */
   targetedUsage: number
-  /** Global usage share (%) of targeted versions with full support */
+  /** Global usage share (%) of targeted versions with full, unprefixed support */
   supportedUsage: number
   /** Number of targeted versions that do not support the feature */
   failing: number
@@ -144,7 +144,7 @@ export function featureSupport(db: CaniuseDb, id: string, targets: Target[]): Fe
     entry.level = worst(entry.level, flags.level)
     entry.prefix ||= flags.prefix
     targetedUsage += usage
-    if (flags.level === 'y') supportedUsage += usage
+    if (flags.level === 'y' && !flags.prefix) supportedUsage += usage
     if (flags.level === 'n') {
       failing++
       unsupportedUsage += usage

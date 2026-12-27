@@ -27,8 +27,43 @@ export function verdictBadge(verdict: Verdict, extra = ''): string {
 }
 
 /**
+ * Style filling a chip like a gauge of the targeted users: supported in green, then unknown in gray,
+ * partial in orange and unsupported in red. Any gap is at least 1px wide.
+ */
+export function supportFill(s: FeatureSupport): string {
+  const share = (usage: number) => `${(s.targetedUsage ? (usage / s.targetedUsage) * 100 : 0).toFixed(2)}%`
+  const unknown = s.targetedUsage - s.supportedUsage - s.partialUsage - s.unsupportedUsage
+  // Thin gaps need a vivid color to be seen, larger ones a soft color to read the text over them
+  const color = (level: 'n' | 'a', usage: number) => (usage < s.targetedUsage * 0.03 ? `var(--${level})` : `var(--${level}-fill)`)
+  // From the right
+  const parts: [color: string, width: string][] = []
+  if (s.failing) parts.push([color('n', s.unsupportedUsage), `max(1px, ${share(s.unsupportedUsage)})`])
+  if (s.partialCount) parts.push([color('a', s.partialUsage), `max(1px, ${share(s.partialUsage)})`])
+  if (unknown > 1e-6) parts.push(['var(--u-soft)', share(unknown)])
+  parts.push(['var(--y-fill)', '100%'])
+  let from = '0px'
+  const stops = parts.map(([color, width]) => {
+    const to = `${from} + ${width}`
+    const stop = `${color} calc(${from}) calc(${to})`
+    from = to
+    return stop
+  })
+  return `--fill: linear-gradient(to left, ${stops.join(', ')})`
+}
+
+/** Shares of the targeted users by level of support, as text */
+export function supportShares(s: FeatureSupport): string {
+  const share = (usage: number) => (usage > 0 ? percent(usage, s.targetedUsage) : '<0.1%')
+  return [
+    `Supported for ${percent(s.supportedUsage, s.targetedUsage)}`,
+    s.partialCount ? `partial for ${share(s.partialUsage)}` : '',
+    s.failing ? `missing for ${share(s.unsupportedUsage)}` : '',
+  ].filter(Boolean).join(', ') + ' of the targeted users'
+}
+
+/**
  * Badge of a feature's support for a project, telling how much of the targets is concerned:
- * "✗ Missing for 0.3% · 1 version" rather than a plain "Not supported"
+ * "Missing for 0.3% · 1 version" rather than a plain "Not supported"
  */
 export function supportBadge(s: FeatureSupport): string {
   const versions = (n: number) => `${n} version${n > 1 ? 's' : ''}`
@@ -38,12 +73,12 @@ export function supportBadge(s: FeatureSupport): string {
   if (s.verdict === 'unsupported') {
     const share = shareOf(s.unsupportedUsage)
     const title = `Not supported by ${versions(s.failing)} of the targets, used by ${share} of the targeted users${unmeasured(s.unsupportedUsage)}`
-    return `<span class="badge v-unsupported" title="${esc(title)}">${VERDICT_ICON.unsupported} Missing for ${esc(share)} <small>· ${esc(versions(s.failing))}</small></span>`
+    return `<span class="badge fill" style="${supportFill(s)}" title="${esc(title)}">Missing for ${esc(share)} <small>· ${esc(versions(s.failing))}</small></span>`
   }
   if (s.verdict === 'partial') {
     const share = shareOf(s.partialUsage)
     const title = `Partial or prefixed support in ${versions(s.partialCount)} of the targets, used by ${share} of the targeted users${unmeasured(s.partialUsage)}`
-    return `<span class="badge v-partial" title="${esc(title)}">${VERDICT_ICON.partial} Partial for ${esc(share)} <small>· ${esc(versions(s.partialCount))}</small></span>`
+    return `<span class="badge fill" style="${supportFill(s)}" title="${esc(title)}">Partial for ${esc(share)} <small>· ${esc(versions(s.partialCount))}</small></span>`
   }
   return verdictBadge(s.verdict)
 }

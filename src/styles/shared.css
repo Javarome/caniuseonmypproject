@@ -178,6 +178,12 @@ label {
   background: var(--n-soft);
   color: var(--n);
 }
+/* Gauge of the support, see supportFill(). Hardly rounded, or thin gaps would be cut off */
+.fill {
+  background: var(--fill);
+  color: var(--text);
+  border-radius: 4px;
+}
 .v-unknown,
 .l-u {
   background: var(--u-soft);
