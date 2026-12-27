@@ -121,6 +121,16 @@ export class AuditView extends Component {
     return this.excludeDraft?.project === id ? this.excludeDraft.text : exclude ?? ''
   }
 
+  /** No "…": the files are listed at once, and only the scan waits for a go-ahead */
+  private auditLabel(repo: string): string {
+    const key = (url = '') => {
+      const r = parseGitHubUrl(url)
+      return r && [r.owner, r.repo, r.ref, r.path].join('/').toLowerCase()
+    }
+    const audited = key(store.project.audit?.source)
+    return audited && key(repo) === audited ? 'Audit again' : 'Audit'
+  }
+
   protected render() {
     const project = store.project
     const audit = project.audit
@@ -134,10 +144,10 @@ export class AuditView extends Component {
         </p>
         <form id="gh">
           <input type="text" id="repo" placeholder="https://github.com/owner/repo (public)" value="${esc(ghSource)}" autocomplete="off" aria-label="GitHub repository URL" ${this.running ? 'disabled' : ''}>
-          <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} Audit…</button>
+          <button class="primary" ${this.running ? 'disabled' : ''}>${icon('search')} <span id="audit-label">${this.auditLabel(ghSource)}</span></button>
         </form>
         <div class="row small muted">
-          or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} Audit a local folder…</button>
+          or <button id="pick-folder" ${this.running ? 'disabled' : ''}>${icon('folder')} ${audit && !parseGitHubUrl(audit.source) ? 'Audit a local folder again…' : 'Audit a local folder…'}</button>
           <input type="file" id="folder" webkitdirectory multiple hidden>
           ${audit ? `<button id="clear-audit" class="danger" ${this.running ? 'disabled' : ''}>${icon('trash')} Remove audit</button>` : ''}
         </div>
@@ -727,6 +737,7 @@ export class AuditView extends Component {
     this.on('click', '[data-fallback]', (_e, el) => store.toggleFallback(el.dataset.fallback!))
     this.on('input', '#repo', (_e, el) => {
       this.sourceDraft = { project: store.project.id, text: (el as HTMLInputElement).value }
+      this.$('#audit-label').textContent = this.auditLabel(this.sourceDraft.text)
     })
     this.on('input', '#exclude', (_e, el) => {
       this.excludeDraft = { project: store.project.id, text: (el as HTMLTextAreaElement).value }
