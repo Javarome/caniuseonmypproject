@@ -1,5 +1,5 @@
 import type { CaniuseDb } from '../data/types'
-import { memberName } from '../data/webfeatures'
+import { memberName, OLD } from '../data/webfeatures'
 import type { Lang, Rule, RuleKind } from './rules'
 
 /**
@@ -51,7 +51,7 @@ const SYNTAX: Record<string, RegExp> = {
 /** Web API names that libraries commonly use for something else (React.createContext, map.getBounds…) */
 const AMBIGUOUS = new Set([
   'createContext', 'isActive', 'setPriority', 'getBounds', 'getIds', 'getProperties', 'projectionMatrix', 'scheduler', 'getContext',
-  'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName',
+  'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName', 'updateUI', 'getStringValue',
 ])
 
 const UNIT_TYPES = new Set(['length', 'angle', 'time', 'frequency', 'resolution', 'flex'])
@@ -90,7 +90,8 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
       // Unlike the old `clip: rect(…)`
       if (p[2] === 'basic-shape') return [rule(feature, 'css', CSS, `(clip-path|offset-path|shape-outside)\\s*:[^;{}]*[^\\w-]${esc(last)}\\(`, last)]
       if (UNIT_TYPES.has(p[2]!)) return [rule(feature, 'css', CSS, `\\d${esc(last)}(?![\\w-])`, last)]
-      return [rule(feature, 'css', CSS, `(^|[^\\w-])${esc(last)}\\(`, last)]
+      // Unlike the old IE `filter: alpha(opacity=50)`
+      return [rule(feature, 'css', CSS, `(^|[^\\w-])${esc(last)}\\(${last === 'alpha' ? '\\s*from\\b' : ''}`, last)]
     }
     return []
   }
@@ -161,9 +162,6 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
   return []
 }
 
-/** Features that have been widely supported for long are not worth detecting */
-const OLD = '2017-01-01'
-
 const cache = new WeakMap<CaniuseDb, DynamicRule[]>()
 
 /** Detection rules for the web-features of the db, generated from their BCD keys */
@@ -176,7 +174,9 @@ export function rulesFromDb(db: CaniuseDb): DynamicRule[] {
   for (const [id, f] of Object.entries(db.features)) {
     if (!f.compat || (f.baseline?.lowDate && f.baseline.lowDate < OLD)) continue
     const seen = new Set<string>()
+    const old = new Set(f.oldKeys)
     for (const key of f.compat) {
+      if (old.has(key)) continue
       for (const r of keyRules(id, key, unique)) {
         if (seen.has(r.pattern.source)) continue
         seen.add(r.pattern.source)

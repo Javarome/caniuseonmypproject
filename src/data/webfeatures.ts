@@ -18,6 +18,7 @@ export interface RawWebFeatures {
         baseline_low_date?: string
         baseline_high_date?: string
         support: Record<string, string>
+        by_compat_key?: Record<string, { support: Record<string, string> }>
       }
     }
   >
@@ -85,6 +86,9 @@ export function memberName(key: string): string | undefined {
   return raw?.replace(/_static$/, '')
 }
 
+/** Features supported everywhere since then are not worth detecting */
+export const OLD = '2017-01-01'
+
 const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
 
 /**
@@ -102,6 +106,17 @@ export function addWebFeatures(db: CaniuseDb, src: RawWebFeatures, engines: Reco
     }
   }
   db.memberOwners = Object.fromEntries([...owners].map(([name, ids]) => [name, ids.size]))
+  const isOld = (support: Record<string, string> = {}) =>
+    Object.entries(CORE).every(([bcd, agentId]) => {
+      const since = support[bcd]
+      if (!since) return false
+      const agent = db.agents[agentId]
+      // caniuse only knows the latest version of the Android browsers
+      if (!agent || agentId.startsWith('and_')) return true
+      const i = agent.versions.findIndex(v => v !== 'TP' && compareVersions(v, since) >= 0)
+      const released = agent.released[i]
+      return released != null && released * 1000 < Date.parse(OLD)
+    })
   for (const [id, f] of Object.entries(src.features)) {
     if (f.kind !== 'feature' || !f.status) continue
     const covered = asArray(f.caniuse).flatMap(c => db.features[c] ?? [])
@@ -161,6 +176,7 @@ export function addWebFeatures(db: CaniuseDb, src: RawWebFeatures, engines: Reco
       source: 'web-features',
       baseline: { status: baseline, lowDate: f.status.baseline_low_date, highDate: f.status.baseline_high_date },
       compat: keys,
+      oldKeys: keys.filter(k => isOld(f.status!.by_compat_key?.[k]?.support)),
     }
     added++
   }

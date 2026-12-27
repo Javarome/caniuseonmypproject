@@ -70,6 +70,11 @@ describe('rules generated from MDN data', () => {
     expect(wf({ 'a.js': 'const n = 1_000' })).toEqual(['wf-numeric-separators'])
     expect(wf({ 'a.css': '.a { @apply --m }' })).toEqual(['wf-mixin'])
   })
+  it('ignores what all browsers have long supported, even in features they do not fully support', () => {
+    const found = scanWith({ 'a.html': '<table bgcolor="#330000" border="5" width="777"><tr><td bgcolor="red"></td></tr></table>', 'a.css': '.a { filter: alpha(opacity=50) } .b { color: red }' })
+    expect(Object.keys(found).filter(id => id.startsWith('wf-'))).toEqual([])
+    expect(scanWith({ 'a.css': '.a { color: alpha(from red / 50%) }' })['wf-alpha']).toBeTruthy()
+  })
   it('detects feature detection of generated API rules', () => {
     const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })
     expect(found['wf-structured-clone']!.mitigations?.[0]?.type).toBe('guard')

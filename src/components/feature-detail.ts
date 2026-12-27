@@ -74,7 +74,7 @@ export class FeatureDetail extends Component {
       <header class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
-          <button id="star" aria-pressed="${used}">${used ? (origin === 'audit' ? '★ Detected in' : '★ Used by') : '☆ Add to inventory of'} ${esc(store.project.name)}</button>
+          <button id="star" aria-pressed="${used}">${used ? (origin === 'audit' ? '★ Detected in' : '★ Used by') : finding ? '☆ Restore to inventory of' : '☆ Add to inventory of'} ${esc(store.project.name)}</button>
         </div>
         <div class="top">
           <span>${supportBadge(s)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
@@ -82,6 +82,15 @@ export class FeatureDetail extends Component {
             Full support for <strong>${percent(s.supportedUsage, s.targetedUsage)}</strong> of targeted users
           </span>
         </div>
+        ${
+          used || !store.inventory().length
+            ? ''
+            : `<p class="desc small muted">${
+                finding
+                  ? `Detected by the audit but dismissed: ${esc(store.project.name)} is not checked against it.`
+                  : `Not used by ${esc(store.project.name)}, as far as ${store.project.audit ? 'the audit' : 'its inventory'} can tell: this support is what it would get by using it.`
+              }</p>`
+        }
         <p class="desc">${inlineMarkdown(f.description)}</p>
         <div class="facts">
           <span>${esc(baselineLabel(f) ?? store.db.statuses[f.status] ?? f.status)}</span>

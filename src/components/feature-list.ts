@@ -14,6 +14,8 @@ const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
 /** Searchable list of caniuse features with their support verdict for the current project */
 export class FeatureList extends Component {
   static styles = `
+    li.unused .badge, li.unused .meta .chip { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); }
+
     :host { display: flex; flex-direction: column; gap: 1rem; }
     .sticky { position: sticky; top: 0; z-index: 1; padding-top: 0.5rem; margin-top: -0.5rem; background: var(--bg); }
     .toolbar { padding: 0.85rem; display: flex; flex-direction: column; gap: 0.7rem; }
@@ -99,6 +101,7 @@ export class FeatureList extends Component {
       ${usedSupports.length ? this.renderUsedSummary(usedSupports) : ''}
 
       <div class="card">
+        ${used.size && !ui.onlyUsed ? `<p class="small muted" style="margin:0;padding:0.75rem 1rem">All web features, used by ${esc(project.name)} or not. For those marked "not used", the support shown is what it would get by using them.</p>` : ''}
         ${
           shown.length
             ? `<ul>${shown.slice(0, this.limit).map(s => this.renderRow(s, used.has(s.id))).join('')}</ul>
@@ -138,10 +141,11 @@ export class FeatureList extends Component {
     const prefixed = s.agents.filter(a => a.prefix).map(a => store.db.agents[a.agent]!.abbr)
     if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
     return `
-      <li>
+      <li class="${used || !store.inventory().length ? '' : 'unused'}">
         <button class="star ghost" data-star="${esc(s.id)}" aria-pressed="${used}" title="${used ? (store.origin(s.id) === 'audit' ? 'Detected by the code audit — click to dismiss' : 'In the inventory of this project — click to remove') : 'Add to the inventory of this project'}">${used ? '★' : '☆'}</button>
         <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${sourceTags(f)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
         <span class="right">
+          ${used || !store.inventory().length ? '' : '<span class="small muted">not used</span>'}
           ${supportBadge(s)}
         </span>
         ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
