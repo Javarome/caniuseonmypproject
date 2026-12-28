@@ -31,7 +31,8 @@ caniuse.com tells you whether a feature is available *in general*.
     follows the module graph like a production browser bundler (`exports` conditions, `browser` field, `sideEffects`
     tree shaking), and scans only the files it reaches, in the version of the npm, pnpm or Yarn lockfile. Packages are
     read from the folder's `node_modules`, or from jsDelivr (never for private registries declared in `.npmrc` or the
-    lockfile). Their JS syntax counts too, unless the build tool also transpiles dependencies.
+    lockfile). Their JS syntax counts too, unless the build tool also transpiles dependencies. Packages used by a
+    single other one are listed folded under it.
 
   The result shows, version by version, **where the code works**, targeted or not, and can turn it into targets. Targets in
   which the code breaks are red in the target picker; each browser version has a page listing the **missing features and

@@ -1,3 +1,4 @@
+import { descendants, nestPackages, type PackageNode } from '../audit/tree'
 import { rulesFromDb } from '../audit/bcd-rules'
 import { compareTargets, workingQuery, workingRange, type AgentReality, type Reality } from '../audit/reality'
 import { excludePackageFilter } from '../audit/filter'
@@ -92,6 +93,9 @@ export class AuditView extends Component {
     .used-by { font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
     .used-by details { display: inline-block; margin-left: 0.4em; }
     .used-by summary { font-size: inherit; }
+    .unfold { border: 0; background: none; padding: 0.15em 0; font-size: 0.8rem; color: var(--muted); text-align: left; }
+    .unfold::before { content: '▸ '; }
+    .unfold[aria-expanded=true]::before { content: '▾ '; }
     tr[data-row]:focus { outline: none; }
     tr[data-row].reached { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-2); }
     .toggle { display: inline-flex; gap: 0.4em; align-items: baseline; font-size: 0.85rem; font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
@@ -116,6 +120,8 @@ export class AuditView extends Component {
   private pending?: { project: string; source: AuditSource }
   /** Files last listed, to preview the effect of new exclusions after an audit */
   private listed?: { project: string; source: AuditSource }
+  /** Packages whose sub-dependencies are shown */
+  private unfolded = new Set<string>()
   private filesOpen = false
 
   private get exclude(): string {
@@ -529,6 +535,18 @@ export class AuditView extends Component {
     return list
   }
 
+  /** Shows the rows whose parents are all unfolded */
+  private updateRows() {
+    const rows = [...this.root.querySelectorAll<HTMLElement>('tr[data-row]')]
+    const parents = new Map(rows.map(r => [r.dataset.row!, r.dataset.parent]))
+    for (const row of rows) {
+      let parent = row.dataset.parent
+      while (parent && this.unfolded.has(parent)) parent = parents.get(parent)
+      row.hidden = !!parent
+    }
+    this.root.querySelectorAll<HTMLElement>('[data-unfold]').forEach(b => b.setAttribute('aria-expanded', String(this.unfolded.has(b.dataset.unfold!))))
+  }
+
   private renderDependencies(ids: string[]): string {
     const audit = store.project.audit
     const packages = audit?.dependencies?.packages
@@ -539,9 +557,16 @@ export class AuditView extends Component {
       const features = audit.findings.filter(f => f.packages?.includes(id) && checked.has(f.feature)).map(f => f.feature)
       const gaps = features.filter(f => ['unsupported', 'partial'].includes(store.support(f).verdict))
       const blocking = gaps.filter(f => store.support(f).verdict === 'unsupported' && !store.mitigations(f).length)
-      return { p, id, features, gaps, blocking }
+      return { p, id, usedBy: p.usedBy, features, gaps, blocking }
     })
-    rows.sort((a, b) => b.blocking.length - a.blocking.length || b.gaps.length - a.gaps.length || a.id.localeCompare(b.id))
+    type Node = PackageNode<(typeof rows)[number]>
+    /** Number of distinct features of a package and of those nested under it, so that a folded gap still ranks its parent */
+    const total = (n: Node, key: 'blocking' | 'gaps') => new Set([n.item, ...descendants(n)].flatMap(r => r[key])).size
+    const sorted = (nodes: Node[]): Node[] =>
+      nodes
+        .sort((a, b) => total(b, 'blocking') - total(a, 'blocking') || total(b, 'gaps') - total(a, 'gaps') || a.item.id.localeCompare(b.item.id))
+        .map(n => ({ ...n, children: sorted(n.children) }))
+    const tree = sorted(nestPackages(rows))
     const chip = (id: string) => {
       const handled = store.mitigations(id).length > 0
       const s = store.support(id)
@@ -562,29 +587,37 @@ export class AuditView extends Component {
       const more = links.splice(3)
       return `<div class="used-by">used by ${links.join(', ')}${more.length ? `<details><summary>+${more.length} more</summary>${more.join(', ')}</details>` : ''}</div>`
     }
-    const table = (list: typeof rows) => `<table>
-      <thead><tr><th>Package</th><th class="hide-sm">Files</th><th class="hide-sm">Features</th><th>Gaps in targeted versions</th></tr></thead>
-      <tbody>${list
-        .map(
-          ({ p, id, features, gaps }) => `<tr data-row="${esc(id)}" tabindex="-1">
-          <td><a href="${esc(npmUrl(id))}" target="_blank" rel="noopener">${esc(id)}</a>${usedBy(p)}</td>
+    const renderNode = (node: Node, depth = 0, parent = '', shown = true): string => {
+      const { p, id, features, gaps } = node.item
+      const nested = descendants(node)
+      const nestedGaps = nested.filter(r => r.gaps.length).length
+      const open = this.unfolded.has(id)
+      return `<tr data-row="${esc(id)}" ${parent ? `data-parent="${esc(parent)}"` : ''} tabindex="-1" ${shown ? '' : 'hidden'}>
+          <td style="padding-left:${0.4 + Math.min(depth, 5) * 1.1}rem">${depth ? '<span class="muted" aria-hidden="true">└ </span>' : ''}<a href="${esc(npmUrl(id))}" target="_blank" rel="noopener">${esc(id)}</a>${parent ? '' : usedBy(p)}${
+            nested.length
+              ? `<div><button class="unfold" data-unfold="${esc(id)}" aria-expanded="${open}" title="Dependencies that only ${esc(id)} brings">${nested.length} sub-${nested.length > 1 ? 'dependencies' : 'dependency'}${nestedGaps ? `, ${nestedGaps} with gaps` : ''}</button></div>`
+              : ''
+          }</td>
           <td class="hide-sm">${p.files}</td>
           <td class="hide-sm">${features.length}</td>
           <td>${gaps.length ? `<div class="chips">${gaps.map(chip).join('')}</div>` : '<span class="chip l-y">✓ none</span>'}</td>
-        </tr>`,
-        )
-        .join('')}</tbody></table>`
+        </tr>${node.children.map(c => renderNode(c, depth + 1, id, shown && open)).join('')}`
+    }
+    const table = (nodes: Node[]) => `<table>
+      <thead><tr><th>Package</th><th class="hide-sm">Files</th><th class="hide-sm">Features</th><th>Gaps in targeted versions</th></tr></thead>
+      <tbody>${nodes.map(n => renderNode(n)).join('')}</tbody></table>`
     // Older audits did not record which package uses another
     const outdated = packages.some(p => !p.direct && !p.usedBy)
     const onGitHub = !!parseGitHubUrl(audit.source)
-    const withGaps = rows.filter(r => r.gaps.length)
-    const others = rows.filter(r => !r.gaps.length)
+    const withGaps = tree.filter(n => total(n, 'gaps'))
+    const others = tree.filter(n => !total(n, 'gaps'))
+    const otherCount = others.reduce((sum, n) => sum + 1 + descendants(n).length, 0)
     return `
         <h3>Runtime dependencies (${packages.length})</h3>
-        <p class="small muted">Packages reached from the imports of the code, counting only the files a browser bundle would include.</p>
+        <p class="small muted">Packages reached from the imports of the code, counting only the files a browser bundle would include. Those used by a single other package are folded under it.</p>
         ${outdated ? `<p class="small">This audit was made before the site recorded which dependency uses another. <button id="${onGitHub ? 'update-audit' : 'update-folder'}" ${this.running ? 'disabled' : ''}>${icon(onGitHub ? 'search' : 'folder')} ${onGitHub ? 'Update the audit' : 'Audit the folder again…'}</button></p>` : ''}
         ${withGaps.length ? table(withGaps) : ''}
-        ${others.length ? `<details ${withGaps.length ? '' : 'open'}><summary>${others.length} package${others.length > 1 ? 's' : ''} without gaps</summary>${table(others)}</details>` : ''}
+        ${others.length ? `<details ${withGaps.length ? '' : 'open'}><summary>${otherCount} package${otherCount > 1 ? 's' : ''} without gaps</summary>${table(others)}</details>` : ''}
     `
   }
 
@@ -792,11 +825,18 @@ export class AuditView extends Component {
       this.includeDependencies = (el as HTMLInputElement).checked
       this.updatePreview()
     })
+    this.on('click', '[data-unfold]', (_e, el) => {
+      const id = el.dataset.unfold!
+      if (!this.unfolded.delete(id)) this.unfolded.add(id)
+      this.updateRows()
+    })
     this.on('click', '[data-package]', (e, el) => {
       e.preventDefault()
       const row = this.$(`[data-row="${CSS.escape(el.dataset.package!)}"]`)
       const folded = row.closest('details')
       if (folded) folded.open = true
+      for (let parent = row.dataset.parent; parent; parent = this.$(`[data-row="${CSS.escape(parent)}"]`).dataset.parent) this.unfolded.add(parent)
+      this.updateRows()
       this.root.querySelector('.reached')?.classList.remove('reached')
       row.classList.add('reached')
       row.scrollIntoView({ block: 'center' })
