@@ -35,7 +35,7 @@ export class AppRoot extends Component {
     nav .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
     .changed:empty { display: none; }
     .changed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.75rem; padding: 0.6rem 0.85rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); font-size: 0.9rem; }
-    .changed span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+    .changed > span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
     footer { font-size: 0.8rem; color: var(--muted); text-align: center; padding: 1rem 0 0.5rem; }
     /* The project becomes a tab, before the others */
     @media ${NARROW} {
@@ -92,10 +92,15 @@ export class AppRoot extends Component {
     const repo = parseGitHubUrl(audit.source)!
     const url = `https://github.com/${repo.owner}/${repo.repo}/${change.base ? `compare/${change.base}...${change.commit}` : `commit/${change.commit}`}`
     const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
-    const details = [change.commits ? count(change.commits, 'commit') : '', change.files ? `${count(change.files.length, 'file')} to audit` : ''].filter(Boolean).join(', ')
+    const details = [change.commits ? count(change.commits, 'commit') : '', change.files?.length ? `${count(change.files.length, 'file')} to audit` : ''].filter(Boolean).join(', ')
     const listed = change.files?.slice(0, 20).join('\n') ?? ''
+    const updated = change.dependencies ?? []
+    const shown = updated.slice(0, 3).map(d => `<code>${esc(d.name)}</code> ${esc(d.from)} → ${esc(d.to ?? 'removed')}`)
+    const versions = updated.length
+      ? ` <span title="${esc(updated.slice(0, 30).map(d => `${d.name} ${d.from} → ${d.to ?? 'removed'}`).join('\n'))}">Updated ${updated.length === 1 ? 'dependency' : 'dependencies'}: ${shown.join(', ')}${updated.length > 3 ? ` and ${updated.length - 3} more` : ''}.</span>`
+      : ''
     bar.innerHTML = `
-      <span>The code of <strong>${esc(name)}</strong> <a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(listed || 'See the changes on GitHub')}">changed on GitHub</a> since its audit${details ? ` (${details})` : ''}.</span>
+      <span>The code of <strong>${esc(name)}</strong> <a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(listed || 'See the changes on GitHub')}">changed on GitHub</a> since its audit${details ? ` (${details})` : ''}.${versions}</span>
       <button class="primary" id="refresh-audit">${icon('search')} Update the audit</button>
       <button id="dismiss-change">Not now</button>`
   }

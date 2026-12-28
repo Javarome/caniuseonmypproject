@@ -20,6 +20,14 @@ export interface Requester {
 export interface Lockfile {
   file: string
   find(name: string, range: string | undefined, from: Requester): Locked | undefined
+  /** All the locked versions of each package, by real name */
+  versions(): Map<string, Set<string>>
+}
+
+function versionsOf(packages: Iterable<{ name: string; version: string } | undefined>): Map<string, Set<string>> {
+  const versions = new Map<string, Set<string>>()
+  for (const p of packages) if (p) versions.set(p.name, (versions.get(p.name) ?? new Set()).add(p.version))
+  return versions
 }
 
 export const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']
@@ -83,6 +91,10 @@ function npmLock(file: string, content: string): Lockfile {
       }
       return undefined
     },
+    versions: () =>
+      versionsOf(
+        [...byPath].map(([path, e]) => (e.version && !e.link && path.includes('node_modules/') ? { name: e.name ?? path.slice(path.lastIndexOf('node_modules/') + 13), version: e.version } : undefined)),
+      ),
   }
 }
 
@@ -113,6 +125,13 @@ function yarnLock(file: string, content: string): Lockfile {
       const found = byKey.get(`${name}@${range.replace(/^npm:/, '')}`)
       return found && { name: parseAlias(name, range).name, ...found }
     },
+    versions: () =>
+      versionsOf(
+        [...byKey].map(([key, { version }]) => {
+          const id = splitId(key)
+          return id && { name: parseAlias(id.name, `npm:${id.version}`).name, version }
+        }),
+      ),
   }
 }
 
@@ -159,6 +178,14 @@ function pnpmLock(file: string, content: string): Lockfile {
       const found = /^\d/.test(locked) ? { name, version: locked } : splitId(locked)
       return found && /^\d/.test(found.version) ? { ...found, isPublic: true } : undefined
     },
+    versions: () =>
+      versionsOf(
+        [...packages.keys()].map(id => {
+          // Older lockfiles separate the version with a slash
+          const old = id.match(/^((?:@[^/]+\/)?[^/@]+)\/(\d[^/_]*)/)
+          return old ? { name: old[1]!, version: old[2]! } : splitId(id)
+        }),
+      ),
   }
 }
 

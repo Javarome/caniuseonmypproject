@@ -69,6 +69,14 @@ export async function gitHubCommit({ owner, repo, ref }: { owner: string; repo: 
   return { sha, tree: commit.tree.sha, date: Date.parse(commit.committer.date) }
 }
 
+/** Content of a file at a commit; undefined if it does not exist */
+export async function readGitHubFile({ owner, repo }: { owner: string; repo: string }, commit: string, path: string): Promise<string | undefined> {
+  const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`)
+  if (res.status === 404) return undefined
+  if (!res.ok) throw new Error(`Could not read ${path} (${res.status})`)
+  return res.text()
+}
+
 export async function gitHubSource(input: string): Promise<AuditSource> {
   const parsed = parseGitHubUrl(input)
   if (!parsed) throw new Error('Enter a GitHub repository URL, e.g. https://github.com/owner/repo')
@@ -87,9 +95,9 @@ export async function gitHubSource(input: string): Promise<AuditSource> {
     files,
     truncated: tree.truncated,
     async read(path) {
-      const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${path.split('/').map(encodeURIComponent).join('/')}`)
-      if (!res.ok) throw new Error(`Could not read ${path} (${res.status})`)
-      return res.text()
+      const content = await readGitHubFile(parsed, commit.sha, path)
+      if (content === undefined) throw new Error(`Could not read ${path} (404)`)
+      return content
     },
   }
 }

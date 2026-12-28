@@ -273,8 +273,13 @@ describe('files to scan', () => {
 
 describe('repository changes', () => {
   const audit = (extra: object) => ({ source: 'github.com/a/b', date: 1000, commit: 'old', filesScanned: 1, skipped: 0, findings: [], tooling: { transpilers: [], prefixers: [], polyfills: [] }, ...extra }) as AuditRecord
-  const answer = (sha: string, compare?: object, trees: Record<string, Record<string, string>> = {}) =>
+  /** `contents` gives files by "commit/path" */
+  const answer = (sha: string, compare?: object, trees: Record<string, Record<string, string>> = {}, contents: Record<string, unknown> = {}) =>
     vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('https://raw.')) {
+        const content = contents[url.split('/a/b/')[1]!]
+        return content === undefined ? new Response('', { status: 404 }) : new Response(typeof content === 'string' ? content : JSON.stringify(content))
+      }
       const tree = trees[url.match(/trees\/(\w+)/)?.[1] ?? '']
       const body = url.includes('/compare/')
         ? compare
@@ -290,7 +295,37 @@ describe('repository changes', () => {
 
   it('tells the changed files that an audit reads', async () => {
     answer('new', ahead('src/a.ts', 'README.md', 'package-lock.json', 'old/b.html'))
-    expect(await checkRepo(audit({}), '*.html')).toEqual({ commit: 'new', base: 'old', commits: 2, files: ['src/a.ts', 'package-lock.json'] })
+    expect(await checkRepo(audit({}), '*.html')).toEqual({ commit: 'new', base: 'old', commits: 2, files: ['src/a.ts'], dependencies: [] })
+  })
+  const npm = (versions: Record<string, string>) => ({ packages: Object.fromEntries(Object.entries(versions).map(([path, version]) => [`node_modules/${path}`, { version }])) })
+  const packages = [{ name: 'lib', version: '1.0.0', direct: true, files: 1 }, { name: 'sub', version: '2.0.0', direct: false, usedBy: ['lib@1.0.0'], files: 1 }]
+  it('tells the audited dependencies whose locked version changed', async () => {
+    const locked = audit({ dependencies: { packages, unresolved: [], notImported: [], lockfile: 'package-lock.json' } })
+    const old = npm({ lib: '1.0.0', sub: '2.0.0', eslint: '8.0.0' })
+    const check = async (now: Record<string, string>) => {
+      answer('new', ahead('package-lock.json', 'package.json'), {}, { 'old/package-lock.json': old, 'new/package-lock.json': npm(now) })
+      return checkRepo(locked)
+    }
+    expect(await check({ lib: '1.0.0', sub: '2.0.0', eslint: '9.0.0' })).toBeUndefined()
+    expect(await check({ lib: '1.0.0', sub: '2.1.0', eslint: '8.0.0' })).toEqual({ commit: 'new', base: 'old', commits: 2, files: [], dependencies: [{ name: 'sub', from: '2.0.0', to: '2.1.0' }] })
+    expect((await check({ lib: '1.0.0', 'lib/node_modules/sub': '3.0.0', sub: '2.0.0' }))?.dependencies).toEqual([{ name: 'sub', from: '2.0.0', to: '3.0.0' }])
+    expect((await check({ lib: '1.0.0' }))?.dependencies).toEqual([{ name: 'sub', from: '2.0.0', to: undefined }])
+  })
+  it('compares the ranges of package.json without lockfile', async () => {
+    const unlocked = audit({ dependencies: { packages, unresolved: [], notImported: [] } })
+    const check = async (now: object) => {
+      answer('new', ahead('package.json'), {}, { 'old/package.json': { version: '1', dependencies: { lib: '^1.0.0', other: '1' } }, 'new/package.json': now })
+      return checkRepo(unlocked)
+    }
+    expect(await check({ version: '2', scripts: { a: 'b' }, dependencies: { lib: '^1.0.0', other: '2' } })).toBeUndefined()
+    expect((await check({ dependencies: { lib: '^2.0.0' } }))?.dependencies).toEqual([{ name: 'lib', from: '^1.0.0', to: '^2.0.0' }])
+  })
+  it('tells configuration changes that matter only', async () => {
+    const files = { 'old/package.json': { browserslist: 'defaults' }, 'old/.browserslistrc': 'chrome 100', 'new/.browserslistrc': '# note\nchrome 100' }
+    answer('new', ahead('package.json', '.browserslistrc'), {}, { ...files, 'new/package.json': { name: 'x', browserslist: 'defaults' } })
+    expect(await checkRepo(audit({}))).toBeUndefined()
+    answer('new', ahead('package.json', '.browserslistrc'), {}, { ...files, 'new/package.json': { browserslist: 'chrome 120' } })
+    expect((await checkRepo(audit({})))?.files).toEqual(['package.json'])
   })
   it('stays quiet when nothing relevant changed', async () => {
     answer('old')

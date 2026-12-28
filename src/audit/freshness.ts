@@ -1,6 +1,10 @@
+import { extractQuery } from '../data/targets'
 import type { AuditRecord } from '../data/types'
-import { LOCKFILES } from './lockfiles'
-import { gitHubCommit, githubJson, NotFoundError, parseGitHubUrl, selectFiles } from './sources'
+import { excludePackageFilter } from './filter'
+import { LOCKFILES, parseLockfile } from './lockfiles'
+import { POLYFILL_PACKAGES } from './mitigations'
+import { detectTooling, EXCLUDED_DIR } from './scan'
+import { gitHubCommit, githubJson, NotFoundError, parseGitHubUrl, readGitHubFile, selectFiles } from './sources'
 
 /** What changed in a repository since its audit */
 export interface RepoChange {
@@ -12,7 +16,20 @@ export interface RepoChange {
   commits?: number
   /** Files that may change the result of the audit, when known */
   files?: string[]
+  /** Audited dependencies whose version changed */
+  dependencies?: DependencyChange[]
 }
+
+export interface DependencyChange {
+  name: string
+  /** Versions, or ranges without lockfile */
+  from: string
+  /** Undefined if it was removed */
+  to?: string
+}
+
+/** Reads a file of the repository before or after the changes */
+type Reader = (path: string) => Promise<string | undefined>
 
 interface Comparison {
   status: string
@@ -22,14 +39,85 @@ interface Comparison {
 
 /** The comparison lists no more files than this */
 const MAX_COMPARED = 300
-/** Not scanned for features, but they tell the dependencies and the targets */
-const CONFIG = new Set(['package.json', '.browserslistrc', ...LOCKFILES])
-
 /** The changed files that an audit would read, among those of a comparison */
 export function auditedChanges(paths: string[], prefix = '', exclude?: string): string[] {
   const files = [...new Set(paths)].filter(p => p.startsWith(prefix)).map(path => ({ path, size: 0 }))
   const scanned = new Set(selectFiles({ label: '', files, read: async () => '' }, exclude).files.map(f => f.path))
-  return files.map(f => f.path).filter(p => scanned.has(p) || CONFIG.has(p.split('/').pop()!))
+  return files.map(f => f.path).filter(p => scanned.has(p))
+}
+
+const parse = (json: string | undefined) => {
+  try {
+    return JSON.parse(json ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+/** The versions asked by a package.json */
+const rangesOf = (json: string | undefined): Record<string, string> => {
+  const m = parse(json)
+  return { ...m.peerDependencies, ...m.devDependencies, ...m.optionalDependencies, ...m.dependencies }
+}
+
+/** What the audit takes from a configuration file, besides the versions of the dependencies */
+function configOf(path: string, content: string | undefined): string {
+  let query: string | undefined
+  try {
+    if (content && (path.endsWith('.browserslistrc') || parse(content).browserslist)) query = extractQuery(content)
+  } catch {
+    // No usable query
+  }
+  if (path.endsWith('.browserslistrc')) return query ?? ''
+  return JSON.stringify([query, detectTooling(content), Object.keys(rangesOf(content)).filter(name => POLYFILL_PACKAGES[name]).sort()])
+}
+
+/** The changed configuration files that give other targets or build tools */
+async function configChanges(paths: string[], prefix: string, audit: AuditRecord, before: Reader, after: Reader): Promise<string[]> {
+  const read = paths.filter(p => p === `${prefix}package.json` || p === `${prefix}.browserslistrc` || p === audit.declaredQueryFile)
+  const changed = await Promise.all(read.map(async p => configOf(p, await before(p)) !== configOf(p, await after(p))))
+  return read.filter((_, i) => changed[i])
+}
+
+/** The audited dependencies whose version changed, among all those that the repository may have updated */
+async function dependencyChanges(paths: string[], audit: AuditRecord, before: Reader, after: Reader, exclude?: string): Promise<DependencyChange[]> {
+  const report = audit.dependencies
+  const isExcluded = excludePackageFilter(exclude)
+  const packages = report?.packages.filter(p => !isExcluded(p.name))
+  if (!report || !packages?.length) return []
+  const own = paths.filter(p => !EXCLUDED_DIR.test(p))
+  const locks = LOCKFILES.flatMap(name => own.filter(p => p.split('/').pop() === name)).sort((a, b) => a.split('/').length - b.split('/').length)
+  const audited = new Map<string, string[]>()
+  for (const p of packages) audited.set(p.name, [...(audited.get(p.name) ?? []), p.version])
+
+  if (report.lockfile && !locks.includes(report.lockfile)) return []
+  const versionsIn = async (read: Reader, path: string) => {
+    const content = await read(path)
+    return content === undefined ? undefined : parseLockfile(path, content)?.versions()
+  }
+  // The project may have moved to another package manager
+  for (const path of report.lockfile ? [report.lockfile, ...locks.filter(l => l !== report.lockfile)] : locks) {
+    const now = await versionsIn(after, path)
+    if (!now) continue
+    const old = report.lockfile ? await versionsIn(before, report.lockfile) : undefined
+    return [...audited].flatMap(([name, versions]) => {
+      const current = now.get(name) ?? new Set<string>()
+      const gone = versions.filter(v => !current.has(v))
+      const added = [...current].filter(v => !(old?.get(name) ?? new Set(versions)).has(v))
+      if (!gone.length && (!added.length || !old)) return []
+      return [{ name, from: (gone.length ? gone : versions).join(', '), to: (added.length ? added : [...current]).join(', ') || undefined }]
+    })
+  }
+
+  const direct = new Set(packages.filter(p => p.direct).map(p => p.name))
+  const manifests = own.filter(p => /(^|\/)package\.json$/.test(p))
+  const changes = await Promise.all(
+    manifests.map(async path => {
+      const [old, now] = [rangesOf(await before(path)), rangesOf(await after(path))]
+      return [...direct].filter(name => old[name] && old[name] !== now[name]).map(name => ({ name, from: old[name]!, to: now[name] }))
+    }),
+  )
+  return [...new Map(changes.flat().map(c => [c.name, c])).values()]
 }
 
 /** Paths that differ between two commits, whatever their number and history */
@@ -44,8 +132,9 @@ async function treeChanges(api: string, from: string, to: string): Promise<strin
 }
 
 /**
- * Tells whether files that the audit reads changed in its repository since.
- * 1 request, 2 if there are new commits, and up to 5 for older audits or large changes.
+ * Tells whether the audit of a repository would be different now: scanned files, targets, build tools or versions of the
+ * audited dependencies changed. Any other change is ignored.
+ * 1 API request, 2 if there are new commits, and up to 5 for older audits or large changes.
  */
 export async function checkRepo(audit: AuditRecord, exclude?: string): Promise<RepoChange | undefined> {
   const repo = parseGitHubUrl(audit.source)
@@ -68,8 +157,20 @@ export async function checkRepo(audit: AuditRecord, exclude?: string): Promise<R
       ahead && diff.files && diff.files.length < MAX_COMPARED
         ? diff.files.flatMap(f => [f.filename, ...(f.previous_filename ? [f.previous_filename] : [])])
         : await treeChanges(api, audited, latest.sha)
-    const files = auditedChanges(paths, repo.path ? `${repo.path.replace(/\/$/, '')}/` : '', exclude)
-    return files.length ? { commit: latest.sha, base: audited, commits: ahead ? diff.total_commits : undefined, files } : undefined
+    const prefix = repo.path ? `${repo.path.replace(/\/$/, '')}/` : ''
+    const inside = [...new Set(paths)].filter(p => p.startsWith(prefix))
+    const at = (commit: string): Reader => {
+      const contents = new Map<string, Promise<string | undefined>>()
+      return path => {
+        if (!contents.has(path)) contents.set(path, readGitHubFile(repo, commit, path))
+        return contents.get(path)!
+      }
+    }
+    const [before, after] = [at(audited), at(latest.sha)]
+    const [config, dependencies] = await Promise.all([configChanges(inside, prefix, audit, before, after), dependencyChanges(inside, audit, before, after, exclude)])
+    const files = [...auditedChanges(inside, prefix, exclude), ...config]
+    if (!files.length && !dependencies.length) return undefined
+    return { commit: latest.sha, base: audited, commits: ahead ? diff.total_commits : undefined, files, dependencies }
   } catch (e) {
     // The audited commit was removed from GitHub: what changed cannot be told
     if (e instanceof NotFoundError) return { commit: latest.sha }

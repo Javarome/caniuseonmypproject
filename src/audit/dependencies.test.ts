@@ -247,3 +247,15 @@ describe('merging findings', () => {
     expect(scan('const MutationObserver = window.MutationObserver\nnew MutationObserver(c)').map(f => f.feature)).toContain('mutationobserver')
   })
 })
+
+describe('locked versions', () => {
+  const versions = (file: string, content: string) => Object.fromEntries([...parseLockfile(file, content)!.versions()].map(([n, v]) => [n, [...v]]))
+  it('lists all the versions of each package', () => {
+    const npm = { packages: { '': { version: '0.1.0' }, 'packages/x': { version: '1.0.0' }, 'node_modules/@a/b': { version: '1.0.0' }, 'node_modules/c/node_modules/@a/b': { version: '2.0.0' }, 'node_modules/alias': { name: 'real', version: '3.0.0' } } }
+    expect(versions('package-lock.json', JSON.stringify(npm))).toEqual({ '@a/b': ['1.0.0', '2.0.0'], real: ['3.0.0'] })
+    expect(versions('yarn.lock', '"@a/b@^1.0.0", "@a/b@^1.1.0":\n  version "1.2.0"\n\nal@npm:real@^3.0.0:\n  version "3.0.0"\n')).toEqual({ '@a/b': ['1.2.0'], real: ['3.0.0'] })
+    const pnpm = "lockfileVersion: '9.0'\npackages:\n  '@a/b@1.0.0':\n    resolution: {integrity: x}\n  c@2.0.0:\n    resolution: {integrity: x}\nsnapshots:\n  c@2.0.0(d@1.0.0):\n    dependencies:\n      d: 1.0.0\n"
+    expect(versions('pnpm-lock.yaml', pnpm)).toEqual({ '@a/b': ['1.0.0'], c: ['2.0.0'] })
+    expect(versions('pnpm-lock.yaml', 'packages:\n  /@a/b/1.0.0_x@1.0.0:\n    dev: false\n')).toEqual({ '@a/b': ['1.0.0'] })
+  })
+})
