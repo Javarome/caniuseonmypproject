@@ -249,8 +249,11 @@ export class CompiledRules {
   }
 }
 
-/** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 7
+/**
+ * Bump when files are scanned differently or when rules are fixed: cached scans are discarded, and the site proposes to
+ * update the audits made before. Changes of MDN data alone do not need it.
+ */
+export const DETECTION_VERSION = 7
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -258,7 +261,7 @@ function fingerprint(rules: CompiledRules): string {
   const add = (s: string) => {
     for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 0x01000193)
   }
-  add(`${SCAN_VERSION}`)
+  add(`${DETECTION_VERSION}`)
   for (const r of [...COMPILED, ...rules.unfiltered, ...[...rules.byNeedle.values()].flat()]) {
     add(`${r.feature} ${r.kind} ${r.lang} ${r.block ?? ''} ${r.pattern} ${r.all ?? ''} ${r.owned ?? ''} ${r.member ? JSON.stringify(r.member) : ''}\n`)
   }

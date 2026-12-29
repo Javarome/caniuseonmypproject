@@ -4,7 +4,7 @@ import { compareTargets, workingQuery, workingRange, type AgentReality, type Rea
 import { excludePackageFilter } from '../audit/filter'
 import { recount, remaining, type Suggestion } from '../audit/suggest'
 import { folderSource } from '../audit/folder'
-import { extensionOf, selectOccurrences } from '../audit/scan'
+import { DETECTION_VERSION, extensionOf, selectOccurrences } from '../audit/scan'
 import { gitHubSource, localSource, parseGitHubUrl, prepareSource, runAudit, selectFiles, type AuditSource, type Progress } from '../audit/sources'
 import { editQuery } from '../data/picker'
 import { formatVersions, groupTargets, resolveQuery } from '../data/targets'
@@ -721,7 +721,7 @@ export class AuditView extends Component {
     if (files.length && (!skipped || audit.skipped)) await this.audit(this.pending.source, tab)
   }
 
-  private async pickFolder() {
+  async pickFolder() {
     if (!window.showDirectoryPicker) return this.$<HTMLInputElement>('#folder').click()
     let folder: FileSystemDirectoryHandle
     try {
@@ -767,6 +767,7 @@ export class AuditView extends Component {
         blobUrl: source.blobUrl,
         commit: source.commit,
         date: Date.now(),
+        detection: DETECTION_VERSION,
         filesScanned: result.filesScanned,
         skipped: result.skipped,
         excluded: result.excluded || undefined,

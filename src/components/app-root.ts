@@ -1,4 +1,4 @@
-import { checkRepo, type RepoChange } from '../audit/freshness'
+import { checkRepo, isDetectionOutdated, type RepoChange } from '../audit/freshness'
 import { parseGitHubUrl } from '../audit/sources'
 import { store } from '../state/store'
 import { esc } from '../util/html'
@@ -57,7 +57,7 @@ export class AppRoot extends Component {
 
   /** Last check of each audit: a new audit is another key */
   private checks = new Map<string, { time: number; change?: RepoChange }>()
-  /** Commits the user does not want to audit now, or that are being audited */
+  /** Changes the user does not want to audit now, or that are being audited */
   private dismissed = new Set<string>()
 
   private get auditKey(): string {
@@ -87,9 +87,35 @@ export class AppRoot extends Component {
     const bar = this.root.querySelector('.changed')
     if (!bar) return
     const { audit, name } = store.project
+    const { change, outdated } = this.changes()
+    if (!audit || (!change && !outdated)) return bar.replaceChildren()
+    const repo = parseGitHubUrl(audit.source)
+    const improved = outdated
+      ? `<span title="The audit may show false positives that are now fixed, or miss features that are now detected">The detection of features ${change ? 'also ' : ''}improved since ${change ? 'then' : `the audit of <strong>${esc(name)}</strong>`}.</span>`
+      : ''
+    bar.innerHTML = `
+      <span>${change ? this.describeChange(change) : ''} ${improved}</span>
+      ${
+        repo
+          ? `<button class="primary" id="refresh-audit">${icon('search')} Update the audit</button>`
+          : `<button class="primary" id="refresh-folder">${icon('folder')} Audit the folder again…</button>`
+      }
+      <button id="dismiss-change">Not now</button>`
+  }
+
+  /** What the user was not told yet about the current audit: a change of its repository, a better detection */
+  private changes(): { change?: RepoChange; outdated: boolean } {
+    const { id, audit } = store.project
     const change = this.checks.get(this.auditKey)?.change
-    if (!audit || !change || this.dismissed.has(`${store.project.id} ${change.commit}`)) return bar.replaceChildren()
-    const repo = parseGitHubUrl(audit.source)!
+    return {
+      change: change && !this.dismissed.has(`${id} ${change.commit}`) ? change : undefined,
+      outdated: !!audit && isDetectionOutdated(audit) && !this.dismissed.has(`${id} detection ${audit.date}`),
+    }
+  }
+
+  private describeChange(change: RepoChange): string {
+    const { audit, name } = store.project
+    const repo = parseGitHubUrl(audit!.source)!
     const url = `https://github.com/${repo.owner}/${repo.repo}/${change.base ? `compare/${change.base}...${change.commit}` : `commit/${change.commit}`}`
     const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
     const details = [change.commits ? count(change.commits, 'commit') : '', change.files?.length ? `${count(change.files.length, 'file')} to audit` : ''].filter(Boolean).join(', ')
@@ -99,15 +125,14 @@ export class AppRoot extends Component {
     const versions = updated.length
       ? ` <span title="${esc(updated.slice(0, 30).map(d => `${d.name} ${d.from} → ${d.to ?? 'removed'}`).join('\n'))}">Updated ${updated.length === 1 ? 'dependency' : 'dependencies'}: ${shown.join(', ')}${updated.length > 3 ? ` and ${updated.length - 3} more` : ''}.</span>`
       : ''
-    bar.innerHTML = `
-      <span>The code of <strong>${esc(name)}</strong> <a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(listed || 'See the changes on GitHub')}">changed on GitHub</a> since its audit${details ? ` (${details})` : ''}.${versions}</span>
-      <button class="primary" id="refresh-audit">${icon('search')} Update the audit</button>
-      <button id="dismiss-change">Not now</button>`
+    return `The code of <strong>${esc(name)}</strong> <a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(listed || 'See the changes on GitHub')}">changed on GitHub</a> since its audit${details ? ` (${details})` : ''}.${versions}`
   }
 
   private dismissChange() {
-    const change = this.checks.get(this.auditKey)?.change
-    if (change) this.dismissed.add(`${store.project.id} ${change.commit}`)
+    const { id, audit } = store.project
+    const { change, outdated } = this.changes()
+    if (change) this.dismissed.add(`${id} ${change.commit}`)
+    if (outdated) this.dismissed.add(`${id} detection ${audit!.date}`)
     this.renderChange()
   }
 
@@ -147,6 +172,7 @@ export class AppRoot extends Component {
     `
     this.route = undefined
     this.routeChanged()
+    this.renderChange()
     this.checkRepo()
   }
 
@@ -159,6 +185,12 @@ export class AppRoot extends Component {
       location.hash = '#/audit'
       this.routeChanged()
       this.root.querySelector<AuditView>('ciu-audit-view')?.refresh()
+    })
+    // The folder still has to be chosen: the banner stays until it is audited
+    this.on('click', '#refresh-folder', () => {
+      location.hash = '#/audit'
+      this.routeChanged()
+      this.root.querySelector<AuditView>('ciu-audit-view')?.pickFolder()
     })
     this.narrow.addEventListener('change', () => this.renderNav())
   }

@@ -3,7 +3,7 @@ import type { AuditRecord } from '../data/types'
 import { excludePackageFilter } from './filter'
 import { LOCKFILES, parseLockfile } from './lockfiles'
 import { POLYFILL_PACKAGES } from './mitigations'
-import { detectTooling, EXCLUDED_DIR } from './scan'
+import { DETECTION_VERSION, detectTooling, EXCLUDED_DIR } from './scan'
 import { gitHubCommit, githubJson, NotFoundError, parseGitHubUrl, readGitHubFile, selectFiles } from './sources'
 
 /** What changed in a repository since its audit */
@@ -130,6 +130,9 @@ async function treeChanges(api: string, from: string, to: string): Promise<strin
   )
   return [...new Set([...before!.keys(), ...after!.keys()])].filter(path => before!.get(path) !== after!.get(path))
 }
+
+/** Whether the detection was improved since an audit, which may then report false positives or miss features */
+export const isDetectionOutdated = (audit: Pick<AuditRecord, 'detection'>): boolean => (audit.detection ?? 0) < DETECTION_VERSION
 
 /**
  * Tells whether the audit of a repository would be different now: scanned files, targets, build tools or versions of the

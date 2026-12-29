@@ -51,6 +51,7 @@ caniuse.com tells you whether a feature is available *in general*.
 - **Told when the repository changed** since its audit, in a way that may change its result: files it scans, version of an audited
   dependency (from the lockfile, or the ranges of `package.json` without one), targets or build tools. One click updates the audit.
   Checked when the project is open, at most every 10 minutes (GitHub API, 1 or 2 requests, up to 5 for large changes).
+  Also told when the detection was improved since the audit (`DETECTION_VERSION` in `src/audit/scan.ts`, to bump when rules are fixed).
 - Projects stay in your browser (`localStorage`). Export/import them as JSON, or share one with a link.
 
 ## Development

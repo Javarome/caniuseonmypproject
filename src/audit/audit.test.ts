@@ -3,9 +3,9 @@ import { testDb } from '../test-db'
 import type { CaniuseDb } from '../data/types'
 import { computeReality, compareTargets } from './reality'
 import { RULES } from './rules'
-import { detectTooling, isScannable, Scanner, stripComments, selectOccurrences } from './scan'
+import { DETECTION_VERSION, detectTooling, isScannable, Scanner, stripComments, selectOccurrences } from './scan'
 import { codeFirst, excludeFilter, excludePackageFilter, largestGroups } from './filter'
-import { checkRepo } from './freshness'
+import { checkRepo, isDetectionOutdated } from './freshness'
 import type { AuditRecord } from '../data/types'
 import { parseGitHubUrl, runAudit, selectFiles } from './sources'
 import { folderSource } from './folder'
@@ -335,6 +335,11 @@ describe('files to scan', () => {
 })
 
 describe('repository changes', () => {
+  it('tells that the detection improved since an audit', () => {
+    expect(isDetectionOutdated({})).toBe(true)
+    expect(isDetectionOutdated({ detection: DETECTION_VERSION - 1 })).toBe(true)
+    expect(isDetectionOutdated({ detection: DETECTION_VERSION })).toBe(false)
+  })
   const audit = (extra: object) => ({ source: 'github.com/a/b', date: 1000, commit: 'old', filesScanned: 1, skipped: 0, findings: [], tooling: { transpilers: [], prefixers: [], polyfills: [] }, ...extra }) as AuditRecord
   /** `contents` gives files by "commit/path" */
   const answer = (sha: string, compare?: object, trees: Record<string, Record<string, string>> = {}, contents: Record<string, unknown> = {}) =>

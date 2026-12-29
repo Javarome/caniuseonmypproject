@@ -91,6 +91,8 @@ export interface AuditRecord {
   commit?: string
   /** Timestamp (ms) */
   date: number
+  /** DETECTION_VERSION it was made with (absent for older audits) */
+  detection?: number
   filesScanned: number
   /** Files not scanned because of the file count limit */
   skipped: number
