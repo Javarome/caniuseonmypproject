@@ -148,6 +148,17 @@ describe('rules generated from MDN data', () => {
     expect(scanWith({ 'a.ts': 'const g = Object.groupBy ? Object.groupBy(a, f) : mine(a, f)' })['wf-array-group']!.mitigations?.[0]?.detail).toBe('Object.groupBy')
     expect(scanWith({ 'a.ts': 'const r = x instanceof Promise ? x : new Promise(f)\nlet g: typeof Promise' })['promises']!.mitigations).toBeUndefined()
   })
+  it('does not take the events of other code for standard ones of the same name', () => {
+    const nav = (code: string) => scanWith({ 'a.js': code })['wf-navigation']?.count
+    expect(nav("texture.addEventListener('dispose', f)\nmap.addEventListener('navigate', f)\nx.onnavigate = f")).toBeUndefined()
+    expect(nav("navigation.addEventListener('navigate', f)")).toBe(1)
+    expect(nav('navigation.onnavigate = f')).toBe(1)
+    expect(scanWith({ 'a.js': 'window.onbeforeinstallprompt = f' })['wf-beforeinstallprompt']).toBeTruthy()
+    expect(nav("const nav = window.navigation\nnav.addEventListener('navigate', f)")).toBeTruthy()
+    expect(scanWith({ 'a.js': "document.addEventListener('freeze', f)" })['wf-page-lifecycle']).toBeTruthy()
+    expect(scanWith({ 'a.js': 'canvas.onpaint = f\ncanvas.requestPaint()' })['wf-canvas-html']?.count).toBe(2)
+    expect(scanWith({ 'a.js': "editor.addEventListener('command', f)\nif (x instanceof HTMLElement) f()" })['wf-invoker-commands']).toBeUndefined()
+  })
   it('does not take scripts for styles, nor keywords for functions', () => {
     const script = 'const x = Math.round(2)\nlist.filter(y).path(z)\nconst o = { hyphens: 1 }'
     for (const file of ['a.html', 'a.vue']) expect(Object.keys(scanWith({ [file]: `<script>\n${script}\n</script>` })).filter(f => /corner|css|filter|shape|hyphens/.test(f))).toEqual([])

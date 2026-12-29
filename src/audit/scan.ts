@@ -189,11 +189,12 @@ const STATIC_GUARDS: Guard[] = [
   ...Object.entries(API_MEMBERS).flatMap(([feature, names]) => names.map(name => memberGuard(feature, name, false))),
 ]
 
-/** Words of a file, used to pre-filter generated rules ("color-mix" also yields "color" and "mix") */
+/** Words of a file, used to pre-filter generated rules ("color-mix" also yields "color" and "mix", and "onpaint" its event) */
 function wordsOf(code: string): Set<string> {
   const words = new Set<string>()
   for (const w of code.match(/[A-Za-z_$][\w$-]*/g) ?? []) {
     words.add(w)
+    if (/^on[a-z]{5,}$/.test(w)) words.add(w.slice(2))
     if (w.includes('-')) for (const part of w.split('-')) words.add(part)
   }
   return words
@@ -249,7 +250,7 @@ export class CompiledRules {
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 6
+const SCAN_VERSION = 7
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -479,9 +480,11 @@ export class Scanner {
     const names = new Map<string, Set<string>>()
     for (const m of kept) names.set(m.feature, (names.get(m.feature) ?? new Set()).add(m.name))
     const named = new Set(kept.filter(m => m.context).map(m => m.feature))
-    for (const m of kept) {
+    // Events with a common name do not confirm each other: they come last, once the other uses are known
+    const isEvent = (m: { name: string }) => m.name.endsWith(' event')
+    for (const m of [...kept.filter(m => !isEvent(m)), ...kept.filter(isEvent)]) {
       // Names of 4 words or more, like transferFromImageBitmap, are precise enough alone
-      const known = m.common || m.name.split(/(?=[A-Z][a-z])/).length > 3 || named.has(m.feature) || names.get(m.feature)!.size > 1 || this.findings.has(m.feature)
+      const known = m.common || m.name.split(/(?=[A-Z][a-z])/).length > 3 || named.has(m.feature) || (!isEvent(m) && names.get(m.feature)!.size > 1) || this.findings.has(m.feature)
       if (known) this.record(m.file, { feature: m.feature, kind: 'api', count: m.count, lines: m.lines, hard: true })
     }
     this.members = []

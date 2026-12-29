@@ -54,6 +54,9 @@ const AMBIGUOUS = new Set([
   'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName', 'updateUI', 'getStringValue', 'getViewport',
 ])
 
+/** Standard events with names that other code commonly gives to its own, like the "dispose" of three.js */
+const GENERIC_EVENTS = new Set(['command', 'connecting', 'dispose', 'freeze', 'interest', 'location', 'navigate', 'paint', 'redraw', 'squeeze', 'terminate'])
+
 /** CSS types whose values are functions: the values of others are keywords, like the "round" of corner-shape */
 const FUNCTION_TYPES = new Set(['color', 'gradient', 'image', 'basic-shape', 'easing-function', 'transform-function', 'filter-function'])
 const UNIT_TYPES = new Set(['length', 'angle', 'time', 'frequency', 'resolution', 'flex'])
@@ -141,7 +144,15 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
     if (m.endsWith('_event')) {
       const e = m.slice(0, -'_event'.length)
       if (e.length < 5 || !/^[a-z]+$/.test(e) || !unique(m)) return []
-      return [rule(feature, 'api', JS, `addEventListener\\(\\s*['"\`]${e}['"\`]|\\.on${e}\\s*=|\\son${e}\\s*=`, e)]
+      const listens = `addEventListener\\(\\s*['"\`]${e}['"\`]`
+      if (!GENERIC_EVENTS.has(e)) return [rule(feature, 'api', JS, `${listens}|\\.on${e}\\s*=|\\son${e}\\s*=`, e)]
+      // Only sure on the object of the API (document, navigation…); elsewhere, something else has to tell that it is used
+      const target = `\\b${I.toLowerCase()}\\.`
+      const member: Member = { name: `${e} event`, common: false, context: COMMON_INTERFACE.test(I) ? [] : contextOf(I) }
+      return [
+        rule(feature, 'api', JS, `${target}(?:${listens}|on${e}\\s*=)`, e),
+        { ...rule(feature, 'api', JS, `(?<!${target})(?:${listens}|(?<=\\.)on${e}\\s*=)|\\son${e}\\s*=`, e), member },
+      ]
     }
     if (m.endsWith('_static')) {
       const name = m.replace(/_static$/, '')
