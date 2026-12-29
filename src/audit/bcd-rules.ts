@@ -120,7 +120,7 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
     const isStatic = p[3]!.endsWith('_static')
     const m = p[3]!.replace(/_static$/, '')
     if (!isJsIdent(m) || m === X) return []
-    const rules = [rule(feature, 'api', ['js'], `\\b${esc(X)}\\.${esc(m)}\\b`, m)]
+    const rules = [rule(feature, 'api', ['js'], `\\b${esc(X)}\\.${esc(m)}\\b`, m, isStatic ? [`${X}.${m}`] : [`${X}.${m}`, `${X}.prototype.${m}`])]
     if (!isStatic && unique(m) && isDistinctive(m, 6)) {
       // Arrays have a trimStart(count) in some libraries: the standard one takes no argument
       const args = /^trim(Start|End)$/.test(m) ? '\\s*\\)' : ''

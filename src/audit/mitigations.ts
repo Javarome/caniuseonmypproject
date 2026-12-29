@@ -155,6 +155,18 @@ export const GRACEFUL_CSS = new Set([
 export const GRACEFUL_API = new Set(['wf-fetch-priority', 'wf-resource-size', 'wf-with'])
 
 /** Global names used to feature-detect JS APIs (`'X' in window`, `typeof X`, `if (navigator.x)`…) */
+/** Methods of page elements or built-in objects by caniuse feature, looked for on any object */
+export const API_MEMBERS: Record<string, string[]> = {
+  shadowdomv1: ['attachShadow'],
+  fullscreen: ['requestFullscreen'],
+  'view-transitions': ['startViewTransition'],
+  dialog: ['showModal'],
+  'web-animation': ['animate'],
+  'array-flat': ['flat', 'flatMap'],
+  'promise-finally': ['finally'],
+  'pad-start-end': ['padStart', 'padEnd'],
+}
+
 export const API_IDENTIFIERS: Record<string, string[]> = {
   fetch: ['fetch'],
   promises: ['Promise'],
@@ -201,16 +213,51 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Patterns revealing feature detection of a global name such as `IntersectionObserver` or `navigator.share` */
 export function guardPatterns(ident: string): RegExp[] {
-  const last = ident.split('.').pop()!
-  const id = escapeRe(ident)
-  const owner = ident.includes('.') ? escapeRe(ident.slice(0, ident.lastIndexOf('.'))) : '(window|self|globalThis)'
+  const last = escapeRe(ident.split('.').pop()!)
   return [
     // 'IntersectionObserver' in window, 'share' in navigator
-    new RegExp(`['"\`]${escapeRe(last)}['"\`]\\s+in\\s+(${owner}|[\\w$.]+)`),
-    // typeof IntersectionObserver !== 'undefined'
-    new RegExp(`typeof\\s+(window\\.|self\\.|globalThis\\.)?${id}\\b`),
-    // if (navigator.share) / if (!window.ResizeObserver) / navigator.share && / navigator.share?.(
-    new RegExp(`if\\s*\\(\\s*!?\\s*(window\\.|self\\.|globalThis\\.)?${id}\\s*[)&|]`),
-    new RegExp(`(window\\.|self\\.|globalThis\\.)?${id}\\s*(&&|\\?\\.|\\?\\?)`),
+    new RegExp(`['"\`]${last}['"\`]\\s+in\\s+(?:[\\w$.]+|\\()`),
+    ...checksOf(`(?<![\\w$.])(?:(?:window|self|globalThis)\\??\\.)?${escapeRe(ident).replace(/\\\./g, '\\??\\.')}(?![\\w$])`),
+    // navigator.clipboard?.writeText()
+    new RegExp(`(?<![\\w$.])(?:(?:window|self|globalThis)\\.)?${escapeRe(ident)}\\?\\.`),
+  ]
+}
+
+/** Same for a member of an object whose type is unknown: `list.moveBefore`, `(el as any).showPopover`, `el['x']` */
+export function memberGuardPatterns(name: string): RegExp[] {
+  const id = escapeRe(name)
+  const object = `(?<![\\w$.])(?:\\([^()\\n]{1,60}\\)|[\\w$]+)(?:\\??\\.[\\w$]+|!(?=[.[])|\\[[^\\]\\n]{1,40}\\]|\\([^()\\n]{0,40}\\)){0,6}?`
+  return [
+    new RegExp(`['"\`]${id}['"\`]\\s+in\\s+(?:[\\w$.]+|\\()`),
+    new RegExp(`(?:\\bReflect\\.has|\\bObject\\.hasOwn|\\bhasOwnProperty(?:\\.call)?)\\((?:[^()'"\`\\n]{1,60},\\s*)?['"\`]${id}['"\`]\\s*\\)`),
+    ...checksOf(`${object}!?(?:\\??\\.${id}(?![\\w$])|\\[['"\`]${id}['"\`]\\])`),
+  ]
+}
+
+/** A check found by these patterns, without what only surrounds it: "typeof x", "x", "'x' in y" */
+export function checkText(match: string): string {
+  const text = match
+    .replace(/\s+/g, ' ')
+    .replace(/^['"`] ?(?:[!=]==?|[<>]) ?(?=typeof\b)/, '')
+    .replace(/^(?:(?:&&|\|\||if ?\(|!) ?)+/, '')
+    .replace(/ ?(?:&&|\|\||\?\?|\?\.\(?|\?|\)? ?[!=]==?(?: ?(?:undefined|null|void))?|\)? ?[<>] ?['"`])$/, '')
+    .replace(/ in \($/, ' in …')
+    .trim()
+  // The end of the condition
+  return text.endsWith(')') && text.split(')').length > text.split('(').length ? text.slice(0, -1).trim() : text
+}
+
+/** What tells that a value is checked, not used: a comparison with its type or undefined, a negation, a condition */
+function checksOf(ref: string): RegExp[] {
+  return [
+    // typeof x !== 'undefined' or, in minified code, typeof x<"u" and "function"==typeof x (but not the type "typeof x")
+    new RegExp(`\\btypeof\\s*\\(?\\s*${ref}\\s*\\)?\\s*(?:[!=]==?|[<>]\\s*['"\`])`),
+    new RegExp(`['"\`]\\s*(?:[!=]==?|[<>])\\s*typeof\\s+${ref}`),
+    // if (!x), !!x
+    new RegExp(`!\\s*${ref}(?=\\s*(?:[);,&|?:}\\n]|$))`),
+    // x && …, x || other, x ?? other, x ? … : …, x?.(), x !== undefined
+    new RegExp(`(?<!\\binstanceof\\s+)${ref}\\s*(?:&&|\\|\\||\\?\\?|\\?\\.\\(|\\?(?!\\s*[.?:;,)=])|[!=]==?\\s*(?:undefined|null|void)\\b)`),
+    // if (x), if (… && x)
+    new RegExp(`(?:&&|\\|\\||\\bif\\s*\\()\\s*${ref}\\s*\\)`),
   ]
 }

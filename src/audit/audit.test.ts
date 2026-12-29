@@ -117,6 +117,28 @@ describe('rules generated from MDN data', () => {
     const observer = scanWith({ 'a.js': 'new ResizeObserver(([entry]) => { if (entry.devicePixelContentBoxSize) use(entry.devicePixelContentBoxSize) })' })
     expect(Object.values(observer).filter(f => /resize/.test(f.feature) && f.mitigations)).toEqual([])
   })
+  it('sees the usual ways to check an API before using it', () => {
+    const use = 'list.moveBefore(a, b)'
+    const guardOf = (code: string) => scanWith({ 'a.ts': code })['wf-move-before']!.mitigations?.map(m => m.detail)
+    for (const [code, detail] of [
+      [`if (typeof list.moveBefore === "function" && a.isConnected) ${use}`, 'typeof list.moveBefore'],
+      [`if (a.isConnected && list.moveBefore) ${use}`, 'list.moveBefore'],
+      [`list.moveBefore ? ${use} : list.insertBefore(a, b)`, 'list.moveBefore'],
+      [`if (list.moveBefore !== undefined) ${use}`, 'list.moveBefore'],
+      [`const ok = !!list.moveBefore\nif (ok) ${use}`, 'list.moveBefore'],
+      [`if (typeof (list as any).moveBefore === 'function') ${use}`, 'typeof (list as any).moveBefore'],
+      [`"function"==typeof e.moveBefore?e.moveBefore(t,n):e.insertBefore(t,n)`, 'typeof e.moveBefore'],
+      [`if ((list as any).moveBefore) ${use}`, '(list as any).moveBefore'],
+      [`if (Reflect.has(list, 'moveBefore')) ${use}`, "Reflect.has(list, 'moveBefore')"],
+      [`if ('moveBefore' in Element.prototype) ${use}`, "'moveBefore' in Element.prototype"],
+    ]) expect([code, guardOf(code!)]).toEqual([code, [detail]])
+    for (const code of [use, `if (${use}) x()`, `const r = a ? ${use} : c`, `if (names.has('moveBefore')) ${use}`]) expect([code, guardOf(code)]).toEqual([code, undefined])
+    const vt = (code: string) => scanWith({ 'a.ts': code })['view-transitions']!.mitigations
+    expect(vt('if (!document.startViewTransition) f()\nelse document.startViewTransition(f)')?.[0]?.type).toBe('guard')
+    expect(vt('document.startViewTransition(f)')).toBeUndefined()
+    expect(scanWith({ 'a.ts': 'const g = Object.groupBy ? Object.groupBy(a, f) : mine(a, f)' })['wf-array-group']!.mitigations?.[0]?.detail).toBe('Object.groupBy')
+    expect(scanWith({ 'a.ts': 'const r = x instanceof Promise ? x : new Promise(f)\nlet g: typeof Promise' })['promises']!.mitigations).toBeUndefined()
+  })
   it('does not take scripts for styles, nor keywords for functions', () => {
     const script = 'const x = Math.round(2)\nlist.filter(y).path(z)\nconst o = { hyphens: 1 }'
     for (const file of ['a.html', 'a.vue']) expect(Object.keys(scanWith({ [file]: `<script>\n${script}\n</script>` })).filter(f => /corner|css|filter|shape|hyphens/.test(f))).toEqual([])

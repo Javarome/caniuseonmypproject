@@ -1,6 +1,6 @@
 import type { DynamicRule } from './bcd-rules'
 import type { DependenciesReport } from './dependencies'
-import { API_IDENTIFIERS, GRACEFUL_API, GRACEFUL_CSS, guardPatterns, POLYFILL_PACKAGES, polyfillServiceFeatures } from './mitigations'
+import { API_IDENTIFIERS, API_MEMBERS, checkText, GRACEFUL_API, GRACEFUL_CSS, guardPatterns, memberGuardPatterns, POLYFILL_PACKAGES, polyfillServiceFeatures } from './mitigations'
 import { LANG_BY_EXTENSION, PREPROCESSED_CSS, RULES, type Lang, type Member, type Rule, type RuleKind } from './rules'
 
 export interface Occurrence {
@@ -179,26 +179,15 @@ interface Guard {
 }
 
 const guardsOf = (feature: string, idents: string[]): Guard[] =>
-  idents.map(ident => ({ feature, needle: ident.split('.').pop()!, patterns: guardPatterns(ident).map(r => new RegExp(r.source, 'g')) }))
+  idents.map(ident => ({ feature, needle: ident.split('.').pop()!, patterns: guardPatterns(ident) }))
 
-/** Checks that an object has a member before using it: `typeof gl.x === 'function'`, `'x' in canvas`, `if (el.x)`, `el.x?.()` */
-const memberGuard = (feature: string, name: string): Guard => {
-  const id = name.replace(/\$/g, '\\$&')
-  const path = `[\\w$.]+\\.${id}`
-  return {
-    feature,
-    needle: name,
-    member: true,
-    patterns: [
-      new RegExp(`\\btypeof\\s+${path}(?![\\w$])`, 'g'),
-      new RegExp(`['"\`]${id}['"\`]\\s+in\\s+[\\w$]`, 'g'),
-      new RegExp(`\\bif\\s*\\(\\s*!?\\s*${path}\\s*(?:\\)|&&|\\|\\|)`, 'g'),
-      new RegExp(`(?<![\\w$.])${path}\\s*(?:&&|\\?\\.\\()`, 'g'),
-    ],
-  }
-}
+/** Checks that an object has a member before using it */
+const memberGuard = (feature: string, name: string, member = true): Guard => ({ feature, needle: name, member, patterns: memberGuardPatterns(name) })
 
-const STATIC_GUARDS: Guard[] = Object.entries(API_IDENTIFIERS).flatMap(([feature, idents]) => guardsOf(feature, idents))
+const STATIC_GUARDS: Guard[] = [
+  ...Object.entries(API_IDENTIFIERS).flatMap(([feature, idents]) => guardsOf(feature, idents)),
+  ...Object.entries(API_MEMBERS).flatMap(([feature, names]) => names.map(name => memberGuard(feature, name, false))),
+]
 
 /** Words of a file, used to pre-filter generated rules ("color-mix" also yields "color" and "mix") */
 function wordsOf(code: string): Set<string> {
@@ -260,7 +249,7 @@ export class CompiledRules {
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 4
+const SCAN_VERSION = 5
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -380,6 +369,19 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
   return { findings: [...findings.values()], members: [...members.values()], defines: [...defined].filter(([, own]) => own).map(([name]) => name), ...scanMitigations(rules, lang, code, starts, words) }
 }
 
+/** Looks for a check around each occurrence of a name only, as trying patterns everywhere is slow in large files */
+function findCheck(code: string, name: string, patterns: RegExp[]): { 0: string; index: number } | undefined {
+  for (let i = code.indexOf(name); i >= 0; i = code.indexOf(name, i + name.length)) {
+    if (/[\w$]/.test(code[i - 1] ?? '') || /[\w$]/.test(code[i + name.length] ?? '')) continue
+    const from = Math.max(0, i - 120)
+    const around = code.slice(from, i + name.length + 40)
+    for (const p of patterns) {
+      const m = p.exec(around)
+      if (m) return { 0: m[0], index: i }
+    }
+  }
+}
+
 /** Feature detection, imports and polyfill scripts found in a file */
 function scanMitigations(rules: CompiledRules, lang: Lang, code: string, starts: number[], words: Set<string>): Omit<FileScan, 'findings' | 'members' | 'defines'> {
   const found: Omit<FileScan, 'findings' | 'members' | 'defines'> = { supports: [], guards: [], imports: [], services: [] }
@@ -394,14 +396,10 @@ function scanMitigations(rules: CompiledRules, lang: Lang, code: string, starts:
   for (const { feature, needle, patterns, member } of rules.guardList) {
     const key = `${feature} ${!!member}`
     if (guarded.has(key) || !words.has(needle)) continue
-    for (const p of patterns) {
-      p.lastIndex = 0
-      const m = p.exec(code)
-      if (m) {
-        guarded.add(key)
-        found.guards.push({ feature, member, at: at(m[0], m.index) })
-        break
-      }
+    const check = findCheck(code, needle, patterns)
+    if (check) {
+      guarded.add(key)
+      found.guards.push({ feature, member, at: at(checkText(check[0]), check.index) })
     }
   }
   const imported = new Set<string>()
