@@ -128,7 +128,7 @@ const alternative = (label: string): Solution => ({ type: 'alternative', label }
 
 function genericAlternative(id: string, kind: RuleKind | undefined): Solution | undefined {
   if (kind === 'css') return alternative('Declare a simpler value before it, or keep it in @supports with a working base style')
-  if (kind === 'format') return alternative('Offer another format in <picture> or <source>')
+  if (kind === 'format') return alternative(id === 'woff2' ? 'Offer another format in the src of @font-face' : 'Offer another format in <picture> or <source>')
   if (kind === 'html') return alternative('Make sure the page works when browsers ignore this markup')
   if (kind !== 'api') return undefined
   const ident = API_IDENTIFIERS[id]?.[0]

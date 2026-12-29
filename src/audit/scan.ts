@@ -87,6 +87,33 @@ export function stripComments(content: string, lang: Lang): string {
   return out
 }
 
+/**
+ * The parts of a page that each kind of rule applies to, at the same positions: styles for CSS (so that `Math.round()` in a
+ * script is not taken for a CSS value), everything but styles for scripts
+ */
+function pageParts(code: string): { css: string; js: string } {
+  let css = ''
+  let js = ''
+  let end = 0
+  const blank = (s: string) => s.replace(/[^\n]/g, ' ')
+  for (const m of code.matchAll(/(<style\b[^>]*>)([\s\S]*?)<\/style\s*>|(?<![\w-])style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const before = code.slice(end, m.index)
+    end = m.index + m[0].length
+    css += blank(before)
+    js += before
+    if (m[1] !== undefined) {
+      css += blank(m[1]) + m[2] + blank(m[0].slice(m[1].length + m[2]!.length))
+      js += blank(m[0])
+    } else {
+      // An attribute is like a block of declarations
+      const value = m[3] ?? m[4]!
+      css += `${blank(m[0].slice(0, -value.length - 2))}{${value}}`
+      js += m[0]
+    }
+  }
+  return { css: css + blank(code.slice(end)), js: js + code.slice(end) }
+}
+
 interface CompiledRule extends Rule {
   global: RegExp
   /** Matches files that declare the global looked for, which is then something else */
@@ -207,7 +234,7 @@ export class CompiledRules {
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 2
+const SCAN_VERSION = 3
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -253,6 +280,8 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
   const lang = LANG_BY_EXTENSION[ext]
   if (!lang) return undefined
   const code = stripComments(content, lang)
+  const parts = lang === 'html' ? pageParts(code) : undefined
+  const codeFor = (kind: RuleKind) => (parts && kind === 'css' ? parts.css : parts && (kind === 'api' || kind === 'syntax') ? parts.js : code)
   const starts = lineStarts(code)
   const lines = content.split('\n')
   const findings = new Map<string, FileScan['findings'][number]>()
@@ -268,6 +297,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
   for (const rule of COMPILED) {
     if (!rule.lang.includes(lang)) continue
     if (rule.feature === 'css-nesting' && PREPROCESSED_CSS.has(ext)) continue
+    const code = codeFor(rule.kind)
     if (rule.block) {
       for (const m of code.matchAll(/\{([^{}]*)\}/g)) {
         const block = m[1]!
@@ -313,6 +343,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
       recordMember(rule, rule.member)
       continue
     }
+    const code = codeFor(rule.kind)
     if (!rule.lang.includes(lang) || !rule.pattern.test(code) || rule.owned?.test(code)) continue
     rule.global.lastIndex = 0
     for (const m of code.matchAll(rule.global)) record(rule, m.index!)

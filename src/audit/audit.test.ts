@@ -104,6 +104,14 @@ describe('rules generated from MDN data', () => {
     s.scan('a.js', 'const d = w.requestSession("x")\nw.updateRenderState()')
     expect(s.results([], [], new Set(['updateRenderState', 'requestSession']))).toEqual([])
   })
+  it('does not take scripts for styles, nor keywords for functions', () => {
+    const script = 'const x = Math.round(2)\nlist.filter(y).path(z)\nconst o = { hyphens: 1 }'
+    for (const file of ['a.html', 'a.vue']) expect(Object.keys(scanWith({ [file]: `<script>\n${script}\n</script>` })).filter(f => /corner|css|filter|shape|hyphens/.test(f))).toEqual([])
+    expect(scanWith({ 'a.css': 'a { width: round(up, 10px, 3px) }' })['wf-corner-shape']).toBeUndefined()
+    const found = scanWith({ 'a.html': '<style>\na { corner-shape: round }\n</style>\n<p style="corner-shape: bevel">' })['wf-corner-shape']
+    expect(found?.occurrences.map(o => o.line)).toEqual([2, 4])
+    expect(scanWith({ 'a.html': '<link rel="preload" href="/a.woff2">' })['woff2']).toBeTruthy()
+  })
   it('detects feature detection of generated API rules', () => {
     const found = scanWith({ 'a.js': "if (typeof structuredClone === 'function') structuredClone(x)" })
     expect(found['wf-structured-clone']!.mitigations?.[0]?.type).toBe('guard')

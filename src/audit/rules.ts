@@ -127,7 +127,7 @@ export const RULES: Rule[] = [
   css('css-font-rendering-controls', /font-display\s*:/),
   css('font-unicode-range', /unicode-range\s*:/),
   css('variable-fonts', /font-variation-settings\s*:/),
-  css('woff2', /\.woff2\b/),
+  { feature: 'woff2', lang: CSS_HTML, kind: 'format', pattern: /\.woff2\b/ },
   css('view-transitions', /view-transition-name\s*:|::view-transition/),
   css('cross-document-view-transitions', /@view-transition\b/),
 

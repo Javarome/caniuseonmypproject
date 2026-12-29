@@ -54,6 +54,8 @@ const AMBIGUOUS = new Set([
   'getState', 'setState', 'getValue', 'setValue', 'getItem', 'setItem', 'getKey', 'hasNext', 'isEqual', 'getOptions', 'setOptions', 'updateSelection', 'containerType', 'containerName', 'updateUI', 'getStringValue', 'getViewport',
 ])
 
+/** CSS types whose values are functions: the values of others are keywords, like the "round" of corner-shape */
+const FUNCTION_TYPES = new Set(['color', 'gradient', 'image', 'basic-shape', 'easing-function', 'transform-function', 'filter-function'])
 const UNIT_TYPES = new Set(['length', 'angle', 'time', 'frequency', 'resolution', 'flex'])
 
 function rule(feature: string, kind: RuleKind, lang: Lang[], pattern: string, needle?: string, idents?: string[], ownable?: string): DynamicRule {
@@ -104,6 +106,7 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
       // Unlike the old `clip: rect(…)`
       if (p[2] === 'basic-shape') return [rule(feature, 'css', CSS, `(clip-path|offset-path|shape-outside)\\s*:[^;{}]*[^\\w-]${esc(last)}\\(`, last)]
       if (UNIT_TYPES.has(p[2]!)) return [rule(feature, 'css', CSS, `\\d${esc(last)}(?![\\w-])`, last)]
+      if (p.length !== 4 || !FUNCTION_TYPES.has(p[2]!)) return []
       // Unlike the old IE `filter: alpha(opacity=50)`
       return [rule(feature, 'css', CSS, `(^|[^\\w-])${esc(last)}\\(${last === 'alpha' ? '\\s*from\\b' : ''}`, last)]
     }
