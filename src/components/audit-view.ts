@@ -638,7 +638,7 @@ export class AuditView extends Component {
         ${
           rows.length
             ? `<table>
-          <thead><tr><th>Feature</th><th>Support</th><th class="hide-sm">Found in</th><th></th></tr></thead>
+          <thead><tr><th>Feature</th><th>Support</th><th class="hide-sm">Found in</th><th>Status</th></tr></thead>
           <tbody>${rows
             .map(
               ({ id, s, f, origin }) => `<tr>

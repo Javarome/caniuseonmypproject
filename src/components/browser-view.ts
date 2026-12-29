@@ -119,7 +119,7 @@ export class BrowserView extends Component {
         v.missing.length
           ? `<section class="card"><h3>Missing features</h3>
         <p class="small muted">Suggestions come from core-js, cssdb, caniuse and a list kept by this site. Check that a polyfill itself runs in ${esc(name)}, and test there.</p>
-        <table><thead><tr><th>Feature</th><th>Options</th><th></th></tr></thead><tbody>${v.missing.map(row).join('')}</tbody></table></section>`
+        <table><thead><tr><th>Feature</th><th>Options</th><th>Status</th></tr></thead><tbody>${v.missing.map(row).join('')}</tbody></table></section>`
           : ''
       }
       ${

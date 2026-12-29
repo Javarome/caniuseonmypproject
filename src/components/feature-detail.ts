@@ -27,6 +27,7 @@ export class FeatureDetail extends Component {
     header { display: flex; flex-direction: column; gap: 0.6rem; }
     .top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
     h2 { font-size: 1.5rem; }
+    .status { display: flex; flex-direction: column; gap: 0.2rem; margin: 0; text-transform: none; letter-spacing: normal; }
     .facts { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.85rem; color: var(--muted); }
     .desc { margin: 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
@@ -80,7 +81,7 @@ export class FeatureDetail extends Component {
       <header class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
-          ${renderDecision(id)}
+          <label class="status"><span class="small muted">Status in ${esc(store.project.name)}</span>${renderDecision(id)}</label>
         </div>
         <div class="top">
           <span>${supportBadge(s)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
@@ -88,7 +89,7 @@ export class FeatureDetail extends Component {
             Full support for <strong>${percent(s.supportedUsage, s.targetedUsage)}</strong> of targeted users
           </span>
         </div>
-        ${describeDecision(id) ? `<p class="desc small muted">${esc(describeDecision(id))}</p>` : ''}
+        <p class="desc small muted">${esc(describeDecision(id))}</p>
         ${renderTabs('info', 'About the feature', this.infoTabs(id, f, s), this.tabs.info)}
       </header>
 
