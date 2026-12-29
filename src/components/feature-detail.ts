@@ -24,9 +24,11 @@ export class FeatureDetail extends Component {
     .note-warning { color: var(--a); }
     :host { display: flex; flex-direction: column; gap: 1rem; }
     .card { padding: 1.1rem 1.25rem; }
-    header { display: flex; flex-direction: column; gap: 0.6rem; }
+    article { display: flex; flex-direction: column; gap: 0.6rem; }
     .top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
     h2 { font-size: 1.5rem; }
+    .support { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+    .support h3 { margin: 0; }
     .status { display: flex; flex-direction: column; gap: 0.2rem; margin: 0; text-transform: none; letter-spacing: normal; }
     .facts { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.85rem; color: var(--muted); }
     .desc { margin: 0; }
@@ -51,7 +53,7 @@ export class FeatureDetail extends Component {
 
   connectedCallback() {
     // #/feature/<id>/code opens where the feature was found
-    this.tabs = location.hash.endsWith('/code') ? { project: 'code' } : {}
+    this.tab = location.hash.endsWith('/code') ? 'code' : undefined
     super.connectedCallback()
     if (this.directory) return
     loadPolyfillDirectory().then(d => {
@@ -78,7 +80,7 @@ export class FeatureDetail extends Component {
     const finding = store.project.audit?.findings.find(f => f.feature === id)
     this.root.innerHTML = `
       <a class="button back" href="#/">${icon('arrowLeft')} All features</a>
-      <header class="card">
+      <article class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
           <label class="status"><span class="small muted">Status in ${esc(store.project.name)}</span>${renderDecision(id)}</label>
@@ -90,24 +92,18 @@ export class FeatureDetail extends Component {
           </span>
         </div>
         <p class="desc small muted">${esc(describeDecision(id))}</p>
-        ${renderTabs('info', 'About the feature', this.infoTabs(id, f, s), this.tabs.info)}
-      </header>
-
-      <section class="card">
-        ${renderTabs('project', `The feature in ${store.project.name}`, [
-          { id: 'support', label: 'Support on targets', html: this.renderSupport(s, full) },
-          { id: 'code', label: 'Found in', count: finding ? finding.count.toLocaleString() : '', html: this.renderFound(id, finding) },
-        ], this.tabs.project)}
-      </section>
-
-      ${s.verdict === 'unsupported' ? `<section class="card"><h3>Options where it is not supported</h3>${renderSolutions(id, this.directory)}</section>` : ''}
+        ${renderTabs('info', 'About the feature', this.infoTabs(id, f, s, finding), this.tab)}
+        <section class="support" aria-labelledby="support-title">
+          <h3 id="support-title">Support on targets</h3>
+          ${this.renderSupport(s, full)}
+        </section>
+      </article>
     `
   }
 
-  /** Current tab of each card */
-  private tabs: Record<string, string> = {}
+  private tab?: string
 
-  private infoTabs(id: string, f: FeatureData, s: FeatureSupport): Tab[] {
+  private infoTabs(id: string, f: FeatureData, s: FeatureSupport, finding?: Finding): Tab[] {
     const full = fullTableLink(id, f)
     const notes = Object.entries(f.notesByNum)
     // Notes on versions that are targeted
@@ -121,9 +117,12 @@ export class FeatureDetail extends Component {
         <div class="facts">
           <span>${esc(baselineLabel(f) ?? store.db.statuses[f.status] ?? f.status)}</span>
           <span>${f.categories.map(esc).join(', ')}</span>
-          ${f.source === 'web-features' ? '<span>Data: MDN browser-compat-data via web-features</span>' : ''}
         </div>`,
       },
+      { id: 'code', label: 'Found in', count: finding ? finding.count.toLocaleString() : '', html: this.renderFound(id, finding) },
+      ...(s.verdict === 'unsupported'
+        ? [{ id: 'options', label: 'Workarounds', html: `<p class="desc small muted">Options where it is not supported:</p>${renderSolutions(id, this.directory)}` }]
+        : []),
       ...(notes.length || f.notes
         ? [
             {
@@ -140,6 +139,7 @@ export class FeatureDetail extends Component {
         id: 'resources',
         label: 'Resources',
         html: `<ul>${f.spec ? external(f.spec, 'Specification') : ''}${external(full.url, full.label)}${f.links.map(l => external(l.url, l.title)).join('')}</ul>
+        ${f.source === 'web-features' ? '<p class="desc small muted">Data: MDN browser-compat-data via web-features</p>' : ''}
         ${
           f.compat?.length
             ? `<details><summary class="small muted">${f.compat.length} MDN browser-compat-data key${f.compat.length > 1 ? 's' : ''}</summary>
@@ -203,8 +203,8 @@ export class FeatureDetail extends Component {
   }
 
   protected wire() {
-    this.onTab((tab, group) => {
-      this.tabs[group] = tab
+    this.onTab(tab => {
+      this.tab = tab
       this.renderKeepingFocus()
     })
   }

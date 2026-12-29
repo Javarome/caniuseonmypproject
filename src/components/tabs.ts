@@ -21,6 +21,7 @@ export const TAB_STYLES = `
     .tabs .count { font-size: 0.75rem; background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 0 0.5em; }
     .tabs .count.bad { background: var(--n-soft); color: var(--n); }
     .tabs .warning { color: var(--a); }
+    @media (max-width: 640px) { .tabs { flex-wrap: wrap; } .tabs button { padding: 0.4rem 0.6rem; } }
     .panel { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
 `
 
