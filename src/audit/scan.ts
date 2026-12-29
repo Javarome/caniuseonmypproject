@@ -249,7 +249,7 @@ export class CompiledRules {
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 5
+const SCAN_VERSION = 6
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {

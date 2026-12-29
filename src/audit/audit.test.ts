@@ -136,6 +136,15 @@ describe('rules generated from MDN data', () => {
     const vt = (code: string) => scanWith({ 'a.ts': code })['view-transitions']!.mitigations
     expect(vt('if (!document.startViewTransition) f()\nelse document.startViewTransition(f)')?.[0]?.type).toBe('guard')
     expect(vt('document.startViewTransition(f)')).toBeUndefined()
+    // navigator.scheduling?.isInputPending, once compiled
+    for (const code of [
+      '(_a = navigator.scheduling) === null || _a === void 0 ? void 0 : _a.isInputPending',
+      '(_a = navigator.scheduling) != null && _a.isInputPending',
+      'null===(e=navigator.scheduling)||void 0===e?void 0:e.isInputPending',
+      '(e=navigator.scheduling)?.isInputPending',
+      'null!=navigator.scheduling&&navigator.scheduling.isInputPending()',
+    ]) expect([code, scanWith({ 'a.js': code })['wf-is-input-pending']!.mitigations?.map(m => m.detail)]).toEqual([code, ['navigator.scheduling']])
+    expect(scanWith({ 'a.js': 's = navigator.scheduling\nf(s = navigator.scheduling)' })['wf-is-input-pending']!.mitigations).toBeUndefined()
     expect(scanWith({ 'a.ts': 'const g = Object.groupBy ? Object.groupBy(a, f) : mine(a, f)' })['wf-array-group']!.mitigations?.[0]?.detail).toBe('Object.groupBy')
     expect(scanWith({ 'a.ts': 'const r = x instanceof Promise ? x : new Promise(f)\nlet g: typeof Promise' })['promises']!.mitigations).toBeUndefined()
   })

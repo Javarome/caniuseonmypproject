@@ -216,7 +216,7 @@ export function guardPatterns(ident: string): RegExp[] {
   const last = escapeRe(ident.split('.').pop()!)
   return [
     // 'IntersectionObserver' in window, 'share' in navigator
-    new RegExp(`['"\`]${last}['"\`]\\s+in\\s+(?:[\\w$.]+|\\()`),
+    new RegExp(`['"\`]${last}['"\`]\\s*\\bin\\s+(?:[\\w$.]+|\\()`),
     ...checksOf(`(?<![\\w$.])(?:(?:window|self|globalThis)\\??\\.)?${escapeRe(ident).replace(/\\\./g, '\\??\\.')}(?![\\w$])`),
     // navigator.clipboard?.writeText()
     new RegExp(`(?<![\\w$.])(?:(?:window|self|globalThis)\\.)?${escapeRe(ident)}\\?\\.`),
@@ -228,7 +228,7 @@ export function memberGuardPatterns(name: string): RegExp[] {
   const id = escapeRe(name)
   const object = `(?<![\\w$.])(?:\\([^()\\n]{1,60}\\)|[\\w$]+)(?:\\??\\.[\\w$]+|!(?=[.[])|\\[[^\\]\\n]{1,40}\\]|\\([^()\\n]{0,40}\\)){0,6}?`
   return [
-    new RegExp(`['"\`]${id}['"\`]\\s+in\\s+(?:[\\w$.]+|\\()`),
+    new RegExp(`['"\`]${id}['"\`]\\s*\\bin\\s+(?:[\\w$.]+|\\()`),
     new RegExp(`(?:\\bReflect\\.has|\\bObject\\.hasOwn|\\bhasOwnProperty(?:\\.call)?)\\((?:[^()'"\`\\n]{1,60},\\s*)?['"\`]${id}['"\`]\\s*\\)`),
     ...checksOf(`${object}!?(?:\\??\\.${id}(?![\\w$])|\\[['"\`]${id}['"\`]\\])`),
   ]
@@ -236,9 +236,13 @@ export function memberGuardPatterns(name: string): RegExp[] {
 
 /** A check found by these patterns, without what only surrounds it: "typeof x", "x", "'x' in y" */
 export function checkText(match: string): string {
+  // The object of a compiled x?.y
+  const compiled = /\(\s*[\w$]+\s*=\s*([^=]+?)\s*\)\s*(?:[!=]==?.*|\?\.?|&&)?$/.exec(match)
+  if (compiled) return compiled[1]!
   const text = match
     .replace(/\s+/g, ' ')
     .replace(/^['"`] ?(?:[!=]==?|[<>]) ?(?=typeof\b)/, '')
+    .replace(/^(?:undefined|null|void 0) ?[!=]==? ?(?!\()/, '')
     .replace(/^(?:(?:&&|\|\||if ?\(|!) ?)+/, '')
     .replace(/ ?(?:&&|\|\||\?\?|\?\.\(?|\?|\)? ?[!=]==?(?: ?(?:undefined|null|void))?|\)? ?[<>] ?['"`])$/, '')
     .replace(/ in \($/, ' in …')
@@ -257,6 +261,11 @@ function checksOf(ref: string): RegExp[] {
     new RegExp(`!\\s*${ref}(?=\\s*(?:[);,&|?:}\\n]|$))`),
     // x && …, x || other, x ?? other, x ? … : …, x?.(), x !== undefined
     new RegExp(`(?<!\\binstanceof\\s+)${ref}\\s*(?:&&|\\|\\||\\?\\?|\\?\\.\\(|\\?(?!\\s*[.?:;,)=])|[!=]==?\\s*(?:undefined|null|void)\\b)`),
+    // null != x, void 0 === x
+    new RegExp(`(?:\\bundefined|\\bnull|\\bvoid 0)\\s*[!=]==?\\s*${ref}(?!\\s*[.([])`),
+    // x?.y compiled by TypeScript, Babel or a minifier: (_a = x) === null || …, null == (e = x) ? …, (e = x)?.y
+    new RegExp(`\\(\\s*[\\w$]+\\s*=\\s*${ref}\\s*\\)\\s*(?:[!=]==?\\s*(?:null|undefined|void)\\b|\\?\\.|&&|\\?(?!\\s*[.?:;,)=]))`),
+    new RegExp(`(?:\\bundefined|\\bnull|\\bvoid 0)\\s*[!=]==?\\s*\\(\\s*[\\w$]+\\s*=\\s*${ref}\\s*\\)`),
     // if (x), if (… && x)
     new RegExp(`(?:&&|\\|\\||\\bif\\s*\\()\\s*${ref}\\s*\\)`),
   ]
