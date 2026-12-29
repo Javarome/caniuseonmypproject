@@ -1,9 +1,6 @@
+# Built locally and sent by `npm run deploy`: builds are stopped on Netlify
 [build]
-  command = "npm run build"
   publish = "dist"
-
-[build.environment]
-  NODE_VERSION = "22"
 
 [[headers]]
   for = "/assets/*"

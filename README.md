@@ -62,6 +62,7 @@ npm install
 npm run dev      # starts Vite
 npm test         # unit tests (vitest)
 npm run build    # typechecks, builds to dist/
+npm run deploy   # tests, builds and publishes the site
 ```
 
 Support data is **fetched live by the browser** on each visit (revalidated through the HTTP cache), never copied
@@ -95,7 +96,8 @@ src/
 
 ## Deployment
 
-Netlify builds the site with `netlify.toml` (`npm run build`, publishes `dist/`).
+`npm run deploy` tests and builds the site locally, then sends `dist/` to Netlify (once signed in with `npx netlify-cli login`).
+Netlify builds nothing itself: pushing to GitHub does not publish.
 
 Support data © [caniuse.com](https://caniuse.com) by Alexis Deveria, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
 [web-features](https://github.com/web-platform-dx/web-features) and [MDN browser-compat-data](https://github.com/mdn/browser-compat-data), CC0.
