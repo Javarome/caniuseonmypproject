@@ -104,6 +104,19 @@ describe('rules generated from MDN data', () => {
     s.scan('a.js', 'const d = w.requestSession("x")\nw.updateRenderState()')
     expect(s.results([], [], new Set(['updateRenderState', 'requestSession']))).toEqual([])
   })
+  it('tells the API recognized, and that its members are checked before use', () => {
+    const use = 'canvas.requestPaint()\nconst size = canvas.getElementImageDefaultSize(image)'
+    const found = scanWith({ 'a.js': use })['wf-canvas-html']!
+    expect(found.occurrences.map(o => o.api)).toEqual(expect.arrayContaining(['HTMLCanvasElement.requestPaint', 'HTMLCanvasElement.getElementImageDefaultSize']))
+    expect(found.mitigations).toBeUndefined()
+    for (const check of ["if (typeof gl.texElementSubImage2D === 'function') {}", "if ('requestPaint' in canvas) {}", 'if (canvas.requestPaint) {}', 'canvas.requestPaint?.()']) {
+      const checked = scanWith({ 'a.js': `${check}\n${use}` })['wf-canvas-html']!
+      expect([check, checked.mitigations?.[0]?.type]).toEqual([check, 'guard'])
+    }
+    // Checking a part of an API does not tell that the rest is
+    const observer = scanWith({ 'a.js': 'new ResizeObserver(([entry]) => { if (entry.devicePixelContentBoxSize) use(entry.devicePixelContentBoxSize) })' })
+    expect(Object.values(observer).filter(f => /resize/.test(f.feature) && f.mitigations)).toEqual([])
+  })
   it('does not take scripts for styles, nor keywords for functions', () => {
     const script = 'const x = Math.round(2)\nlist.filter(y).path(z)\nconst o = { hyphens: 1 }'
     for (const file of ['a.html', 'a.vue']) expect(Object.keys(scanWith({ [file]: `<script>\n${script}\n</script>` })).filter(f => /corner|css|filter|shape|hyphens/.test(f))).toEqual([])

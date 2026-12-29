@@ -184,6 +184,13 @@ function keyRules(feature: string, key: string, unique: (name: string) => boolea
   return []
 }
 
+/** Name of the API of a BCD key, to tell what a line of code was recognized as */
+function apiName(key: string): string | undefined {
+  const [area, group, ...rest] = key.split('.')
+  const path = area === 'api' ? [group!, ...rest] : area === 'javascript' && group === 'builtins' ? rest : []
+  return path.length ? path.join('.').replace(/_static$/, '').replace(/_event$/, ' event') : undefined
+}
+
 const cache = new WeakMap<CaniuseDb, DynamicRule[]>()
 
 /** Detection rules for the web-features of the db, generated from their BCD keys */
@@ -203,7 +210,7 @@ export function rulesFromDb(db: CaniuseDb): DynamicRule[] {
       for (const r of keyRules(id, key, unique, k => keys.has(k))) {
         if (seen.has(r.pattern.source)) continue
         seen.add(r.pattern.source)
-        rules.push(r)
+        rules.push({ ...r, api: apiName(key) })
       }
     }
   }

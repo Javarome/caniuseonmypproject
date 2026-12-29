@@ -7,6 +7,8 @@ export interface Occurrence {
   file: string
   line: number
   snippet: string
+  /** Standard API recognized there, when known */
+  api?: string
   /** Dependency ("name@version") containing the file, undefined for the project's own code */
   package?: string
   /** Link to the file, for dependencies */
@@ -173,10 +175,28 @@ interface Guard {
   feature: string
   needle: string
   patterns: RegExp[]
+  member?: boolean
 }
 
 const guardsOf = (feature: string, idents: string[]): Guard[] =>
   idents.map(ident => ({ feature, needle: ident.split('.').pop()!, patterns: guardPatterns(ident).map(r => new RegExp(r.source, 'g')) }))
+
+/** Checks that an object has a member before using it: `typeof gl.x === 'function'`, `'x' in canvas`, `if (el.x)`, `el.x?.()` */
+const memberGuard = (feature: string, name: string): Guard => {
+  const id = name.replace(/\$/g, '\\$&')
+  const path = `[\\w$.]+\\.${id}`
+  return {
+    feature,
+    needle: name,
+    member: true,
+    patterns: [
+      new RegExp(`\\btypeof\\s+${path}(?![\\w$])`, 'g'),
+      new RegExp(`['"\`]${id}['"\`]\\s+in\\s+[\\w$]`, 'g'),
+      new RegExp(`\\bif\\s*\\(\\s*!?\\s*${path}\\s*(?:\\)|&&|\\|\\|)`, 'g'),
+      new RegExp(`(?<![\\w$.])${path}\\s*(?:&&|\\?\\.\\()`, 'g'),
+    ],
+  }
+}
 
 const STATIC_GUARDS: Guard[] = Object.entries(API_IDENTIFIERS).flatMap(([feature, idents]) => guardsOf(feature, idents))
 
@@ -223,18 +243,24 @@ export class CompiledRules {
   constructor(extraRules: DynamicRule[] = []) {
     this.guardList = [...STATIC_GUARDS]
     this.cssPatterns = new Map(CSS_PATTERNS_BY_FEATURE)
+    const guardedMembers = new Set<string>()
     for (const r of extraRules) {
       const compiled: CompiledRule = { ...r, global: toGlobal(r.pattern), owned: r.ownable ? ownedPattern(r.ownable) : undefined }
       if (r.needle) this.byNeedle.set(r.needle, [...(this.byNeedle.get(r.needle) ?? []), compiled])
       else this.unfiltered.push(compiled)
       if (r.idents) this.guardList.push(...guardsOf(r.feature, r.idents))
+      const member = r.member && `${r.feature} ${r.member.name}`
+      if (member && !guardedMembers.has(member)) {
+        guardedMembers.add(member)
+        this.guardList.push(memberGuard(r.feature, r.member!.name))
+      }
       if (r.kind === 'css') this.cssPatterns.set(r.feature, [...(this.cssPatterns.get(r.feature) ?? []), r.pattern])
     }
   }
 }
 
 /** Bump when the way files are scanned or parsed changes, to discard cached scans */
-const SCAN_VERSION = 3
+const SCAN_VERSION = 4
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -251,7 +277,7 @@ function fingerprint(rules: CompiledRules): string {
   return (hash >>> 0).toString(36)
 }
 
-type At = [text: string, line: number]
+type At = [text: string, line: number, api?: string]
 
 /** What a file needs and how it copes with it: only depends on its content and the rules, so it can be cached */
 export interface FileScan {
@@ -261,7 +287,8 @@ export interface FileScan {
   /** Names of API members that the file defines for itself */
   defines: string[]
   supports: At[]
-  guards: { feature: string; at: At }[]
+  /** `member`: checks an API member, which tells nothing about the other parts of the feature */
+  guards: { feature: string; member?: boolean; at: At }[]
   imports: { pkg: string; at: At }[]
   services: { features: string[]; at: At }[]
 }
@@ -292,7 +319,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
     if (f.kind === 'syntax' && rule.kind !== 'syntax') f.kind = rule.kind
     if (rule.kind === 'api' || rule.kind === 'syntax') f.hard = true
     f.count++
-    if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', index - starts[line - 1]!), line])
+    if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', index - starts[line - 1]!), line, rule.api])
   }
   for (const rule of COMPILED) {
     if (!rule.lang.includes(lang)) continue
@@ -325,6 +352,8 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
       const dot = m.index! + m[0].indexOf('.')
       // this.x() is a member of the code's own class, unless it extends an element
       if (/(?<![\w$.])this$/.test(code.slice(Math.max(0, dot - 6), dot)) && (!common || defined.get(name))) continue
+      // A check is not a use
+      if (/\btypeof\s+[\w$.]*$/.test(code.slice(Math.max(0, dot - 80), dot))) continue
       const key = `${rule.feature} ${name}`
       let f = members.get(key)
       if (!f) {
@@ -335,7 +364,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
       }
       const line = lineAt(starts, m.index!)
       f.count++
-      if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', m.index! - starts[line - 1]!), line])
+      if (f.lines.length < MAX_LINES && !f.lines.some(l => l[1] === line)) f.lines.push([snippetAt(lines[line - 1] ?? '', m.index! - starts[line - 1]!), line, rule.api])
     }
   }
   for (const rule of candidates) {
@@ -362,14 +391,15 @@ function scanMitigations(rules: CompiledRules, lang: Lang, code: string, starts:
     found.supports.push(at(m[4] !== undefined ? `${m[2]}: ${m[4]}` : m[2]!, m.index!))
   }
   const guarded = new Set<string>()
-  for (const { feature, needle, patterns } of rules.guardList) {
-    if (guarded.has(feature) || !words.has(needle)) continue
+  for (const { feature, needle, patterns, member } of rules.guardList) {
+    const key = `${feature} ${!!member}`
+    if (guarded.has(key) || !words.has(needle)) continue
     for (const p of patterns) {
       p.lastIndex = 0
       const m = p.exec(code)
       if (m) {
-        guarded.add(feature)
-        found.guards.push({ feature, at: at(m[0], m.index) })
+        guarded.add(key)
+        found.guards.push({ feature, member, at: at(m[0], m.index) })
         break
       }
     }
@@ -403,6 +433,9 @@ export class Scanner {
   readonly defines = new Set<string>()
   private supportsConditions: Located[] = []
   private guards = new Map<string, Located>()
+  private memberGuards = new Map<string, Located>()
+  /** Features found by something else than the name of a member */
+  private direct?: Set<string>
   private imports = new Map<string, Located>()
   private services: { features: string[]; src: Located }[] = []
   filesScanned = 0
@@ -421,7 +454,10 @@ export class Scanner {
     this.members.push(...scan.members.map(m => ({ ...m, file })))
     for (const name of scan.defines) this.defines.add(name)
     this.supportsConditions.push(...scan.supports.map(located))
-    for (const { feature, at } of scan.guards) if (!this.guards.has(feature)) this.guards.set(feature, located(at))
+    for (const { feature, member, at } of scan.guards) {
+      const guards = member ? this.memberGuards : this.guards
+      if (!guards.has(feature)) guards.set(feature, located(at))
+    }
     for (const { pkg, at } of scan.imports) if (!this.imports.has(pkg)) this.imports.set(pkg, located(at))
     for (const { features, at } of scan.services) this.services.push({ features, src: located(at) })
   }
@@ -433,7 +469,7 @@ export class Scanner {
     if (f.kind === 'syntax') f.kind = kind
     if (hard) this.notGraceful.add(feature)
     f.count += count
-    for (const [snippet, line] of lines) if (f.occurrences.length < MAX_OCCURRENCES) f.occurrences.push({ file, line, snippet })
+    for (const [snippet, line, api] of lines) if (f.occurrences.length < MAX_OCCURRENCES) f.occurrences.push({ file, line, snippet, ...(api ? { api } : {}) })
   }
 
   /**
@@ -459,6 +495,7 @@ export class Scanner {
    * `definedElsewhere` the API member names that the rest of the audited code defines for itself
    */
   results(dependencies: string[] = [], bundled: string[] = [], definedElsewhere = new Set<string>()): Finding[] {
+    this.direct ??= new Set(this.findings.keys())
     this.resolveMembers(definedElsewhere)
     const polyfills = new Map<string, Mitigation[]>()
     const addPolyfill = (feature: string, m: Mitigation) => polyfills.set(feature, [...(polyfills.get(feature) ?? []), m])
@@ -475,7 +512,7 @@ export class Scanner {
 
     for (const f of this.findings.values()) {
       const mitigations: Mitigation[] = [...(polyfills.get(f.feature) ?? [])]
-      const guard = this.guards.get(f.feature)
+      const guard = this.guards.get(f.feature) ?? (this.direct.has(f.feature) ? undefined : this.memberGuards.get(f.feature))
       if (guard) mitigations.push({ type: 'guard', detail: guard.text, file: guard.file, line: guard.line })
       const cssPatterns = this.rules.cssPatterns.get(f.feature) ?? []
       const supports = this.supportsConditions.find(c => cssPatterns.some(p => p.test(c.text)))

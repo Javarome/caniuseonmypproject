@@ -20,6 +20,8 @@ export interface Rule {
   block?: boolean
   /** Set when the rule only knows the name of an API member, which other code may use for something else */
   member?: Member
+  /** Standard API looked for, e.g. "HTMLCanvasElement.requestPaint" */
+  api?: string
 }
 
 /** Name of an API member, called on an object whose type is unknown */

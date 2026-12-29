@@ -119,7 +119,7 @@ export class FeatureDetail extends Component {
           <span>${f.categories.map(esc).join(', ')}</span>
         </div>`,
       },
-      { id: 'code', label: 'Found in', count: finding ? finding.count.toLocaleString() : '', html: this.renderFound(id, finding) },
+      { id: 'code', label: 'Where', count: finding ? finding.count.toLocaleString() : '', html: this.renderFound(id, finding) },
       ...(s.verdict === 'unsupported'
         ? [{ id: 'options', label: 'Workarounds', html: `<p class="desc small muted">Options where it is not supported:</p>${renderSolutions(id, this.directory)}` }]
         : []),
@@ -199,7 +199,7 @@ export class FeatureDetail extends Component {
     const mitigations = store.mitigations(id)
     return `<p class="desc small muted">${finding.count.toLocaleString()} occurrence${finding.count > 1 ? 's' : ''} in ${finding.onlyInPackages ? `the dependencies of ${name}` : `${name}'s code${finding.packages ? ' and dependencies' : ''}`}${finding.count > finding.occurrences.length ? `, ${finding.occurrences.length} of them listed` : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
       ${mitigations.length ? `<p class="desc small">${store.isAcknowledged(id) ? verdictBadge('acknowledged') : verdictBadge('supported', 'handled')} ${esc(describeMitigations(mitigations))}</p>` : ''}
-      <ul class="evidence">${finding.occurrences.map(o => `<li>${occurrenceLink(o)}<br><code>${esc(o.snippet)}</code></li>`).join('')}</ul>
+      <ul class="evidence">${finding.occurrences.map(o => `<li>${occurrenceLink(o)}${o.api ? ` <span class="muted" title="Standard API that this line was recognized as">· ${esc(o.api)}</span>` : ''}<br><code>${esc(o.snippet)}</code></li>`).join('')}</ul>
       ${finding.packages ? `<details ${finding.packages.length > 5 ? '' : 'open'}><summary class="small">Used by ${finding.packages.length === 1 ? 'one dependency' : `${finding.packages.length} dependencies`}</summary><p class="small">${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p></details>` : ''}`
   }
 
