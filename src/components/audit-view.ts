@@ -20,7 +20,7 @@ import { whereFound, whereFoundText } from './occurrence'
 import { renderTabs, TAB_STYLES, type Tab } from './tabs'
 import { supportBadge, supportFill, supportShares } from './verdict'
 
-type Severity = 'error' | 'warn' | 'info' | 'ok'
+type Severity = 'error' | 'warn' | 'info' | 'ok' | 'ack'
 
 interface Warning {
   severity: Severity
@@ -30,7 +30,7 @@ interface Warning {
 /** Files listed in the preview */
 const MAX_LISTED = 500
 
-const SEVERITY_ICON: Record<Severity, string> = { error: '✗', warn: '!', info: 'i', ok: '✓' }
+const SEVERITY_ICON: Record<Severity, string> = { error: '✗', warn: '!', info: 'i', ok: '✓', ack: '☑' }
 
 
 /** Inventory of the features used by the project, code audit, and declared targets vs reality */
@@ -65,7 +65,7 @@ export class AuditView extends Component {
     .strip { display: flex; gap: 1px; min-width: 150px; height: 14px; margin-top: 0.2rem; }
     .strip a { min-width: 4px; border-radius: 2px; }
     .strip a:hover { filter: brightness(1.25); }
-    .strip .n, .key .n { background: var(--n); } .strip .a, .key .a { background: var(--a); } .strip .y, .key .y { background: var(--y); } .strip .u, .key .u { background: var(--u); opacity: 0.5; }
+    .strip .n, .key .n { background: var(--n); } .strip .a, .key .a { background: var(--a); } .strip .k, .key .k { background: var(--k); } .strip .y, .key .y { background: var(--y); } .strip .u, .key .u { background: var(--u); opacity: 0.5; }
     .strip a:not(.targeted) { opacity: 0.4; }
     .strip .targeted, .key .targeted { box-shadow: 0 3px 0 var(--surface), 0 5px 0 var(--text); }
     .key { display: inline-flex; gap: 0.35em; align-items: center; color: var(--muted); font-size: 0.78rem; } .key i { width: 12px; height: 10px; border-radius: 2px; }
@@ -84,6 +84,7 @@ export class AuditView extends Component {
     .tag { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; border-radius: 4px; padding: 0.1em 0.4em; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
     .tag.audit { background: var(--accent-soft); color: var(--accent); }
     .tag.mitigation { background: var(--y-soft); color: var(--y); }
+    .w-ack { background: color-mix(in srgb, var(--k) 18%, var(--surface)); } .w-ack .sev { background: var(--k); color: #fff; }
     .chip.mitigated { background: var(--y-soft); color: var(--y); }
     td.actions { display: flex; gap: 0.3rem; justify-content: flex-end; flex-wrap: wrap; }
     td.actions button[aria-pressed=true] { background: var(--y-soft); border-color: var(--y); color: var(--y); }
@@ -346,17 +347,22 @@ export class AuditView extends Component {
               const agent = store.db.agents[a.agent]!
               const missing = [...new Set(a.broken.flatMap(v => v.missing))]
               const partialFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.partial))].filter(id => !missing.includes(id))
+              const acknowledged = [...new Set([...a.broken, ...a.degraded, ...a.settled].flatMap(v => v.acknowledged))]
               const mitigatedFeatures = [...new Set([...a.broken, ...a.degraded].flatMap(v => v.mitigated))]
               const featureChips = [
                 ...missing.map(id => `<a class="chip l-n" href="#/feature/${esc(id)}" title="Not supported">${esc(title(id))}</a>`),
                 ...partialFeatures.map(id => `<a class="chip l-a" href="#/feature/${esc(id)}" title="Partial support">${esc(title(id))}</a>`),
                 ...mitigatedFeatures.map(id => `<a class="chip mitigated" href="#/feature/${esc(id)}" title="Not supported, but ${esc(describeMitigations(store.mitigations(id)))}">✓ ${esc(title(id))}</a>`),
+                ...acknowledged.map(id => `<a class="chip l-k" href="#/feature/${esc(id)}" title="Acknowledged: ${esc(describeMitigations(store.mitigations(id)))}">${esc(title(id))}</a>`),
               ]
               const gap = a.broken.length
                 ? `<a class="chip l-n" href="${browserUrl(a.agent, a.broken[0]!.version)}" title="See what is missing, and how to support them">✗ ${esc(formatVersions(agent.versions, a.broken.map(v => v.version)))} →</a>`
                 : ''
               const partial = a.degraded.length
                 ? `<span class="chip l-a" title="Partial support">${esc(formatVersions(agent.versions, a.degraded.map(v => v.version)))}</span>`
+                : ''
+              const settled = a.settled.length
+                ? `<span class="chip l-k" title="The only gaps are acknowledged">☑ ${esc(formatVersions(agent.versions, a.settled.map(v => v.version)))}</span>`
                 : ''
               return `<tr>
                 <td><strong>${esc(agent.name)}</strong><br><span class="small muted">${percent(usageOf(a), 100)} of users</span></td>
@@ -365,8 +371,8 @@ export class AuditView extends Component {
                 <td>${
                   !isTargeted(a)
                     ? this.renderUntargeted(a)
-                    : gap || partial
-                    ? `<div class="chips">${gap}${partial}</div><div class="chips" style="margin-top:.3rem">${featureChips.slice(0, 6).join('')}${featureChips.length > 6 ? `<a class="chip" href="${browserUrl(a.agent, (a.broken[0] ?? a.degraded[0])!.version)}">+${featureChips.length - 6}</a>` : ''}</div>`
+                    : gap || partial || settled
+                    ? `<div class="chips">${gap}${partial}${settled}</div><div class="chips" style="margin-top:.3rem">${featureChips.slice(0, 6).join('')}${featureChips.length > 6 ? `<a class="chip" href="${browserUrl(a.agent, (a.broken[0] ?? a.degraded[0] ?? a.settled[0])!.version)}">+${featureChips.length - 6}</a>` : ''}</div>`
                     : '<span class="chip l-y">✓ all</span>'
                 }</td>
               </tr>`
@@ -374,7 +380,7 @@ export class AuditView extends Component {
             .join('')}</tbody>
         </table>
         <div class="row small">
-          <span class="key"><i class="n"></i> breaks</span><span class="key"><i class="a"></i> works partially, or with fallbacks</span><span class="key"><i class="y"></i> works</span><span class="key"><i class="u"></i> unknown</span><span class="key"><i class="y targeted"></i> underlined: targeted</span>
+          <span class="key"><i class="n"></i> breaks</span><span class="key"><i class="a"></i> works partially, or with fallbacks</span><span class="key"><i class="k"></i> acknowledged</span><span class="key"><i class="y"></i> works</span><span class="key"><i class="u"></i> unknown</span><span class="key"><i class="y targeted"></i> underlined: targeted</span>
         </div>
         ${runsOn && runsOn !== project.query ? `<div class="row"><button data-query="${esc(runsOn)}" title="${esc(runsOn)}">${icon('download')} Target every browser where the code works</button><span class="small muted">Replaces the project's current targets.</span></div>` : ''}
     `
@@ -384,7 +390,7 @@ export class AuditView extends Component {
   private renderStrip(a: AgentReality): string {
     const all = store.db.agents[a.agent]!.versions
     const levelOf = (v: AgentReality['versions'][number]) => (v.level !== 'n' && v.unknown.length ? 'u' : v.level)
-    const label = { n: 'breaks', a: 'works partially, or with fallbacks', y: 'works', u: 'no data on some features' }
+    const label = { n: 'breaks', a: 'works partially, or with fallbacks', k: 'works, with acknowledged gaps', y: 'works', u: 'no data on some features' }
     const runs: AgentReality['versions'][] = []
     for (const v of a.versions) {
       const last = runs.at(-1)?.[0]
@@ -474,6 +480,15 @@ export class AuditView extends Component {
           <ul style="margin:.3rem 0 0;padding-left:1.1rem">${mitigatedIds.map(id => `<li>${title(id)}: ${esc(describeMitigations(store.mitigations(id)))}</li>`).join('')}</ul>`,
       })
     }
+    // Gaps the user said are fine
+    const acknowledged = [...new Set(reality.agents.flatMap(a => [...a.broken, ...a.degraded, ...a.settled]).flatMap(v => v.acknowledged))]
+    if (acknowledged.length) {
+      list.push({
+        severity: 'ack',
+        html: `You acknowledged that ${acknowledged.length} feature${acknowledged.length > 1 ? 's are' : ' is'} not fully supported by some targets:
+          <ul style="margin:.3rem 0 0;padding-left:1.1rem">${acknowledged.map(id => `<li>${title(id)}: ${esc(describeMitigations(store.mitigations(id)))}</li>`).join('')}</ul>`,
+      })
+    }
     const degraded = reality.agents.flatMap(a => [...a.broken, ...a.degraded].filter(v => v.partial.length))
     if (degraded.length) {
       const features = [...new Set(reality.agents.flatMap(a => [...a.broken, ...a.degraded]).flatMap(v => v.partial))]
@@ -501,7 +516,7 @@ export class AuditView extends Component {
           : ''
       }` })
     }
-    if (!broken.length && !degraded.length && ids.length) {
+    if (!broken.length && !degraded.length && !mitigatedIds.length && !acknowledged.length && ids.length) {
       list.push({ severity: 'ok', html: `The ${ids.length} feature${ids.length > 1 ? 's' : ''} checked ${ids.length > 1 ? 'are' : 'is'} supported by all the declared targets.` })
     }
     list.push({
@@ -555,9 +570,10 @@ export class AuditView extends Component {
     const rows = packages.map(p => {
       const id = `${p.name}@${p.version}`
       const features = audit.findings.filter(f => f.packages?.includes(id) && checked.has(f.feature)).map(f => f.feature)
-      const gaps = features.filter(f => ['unsupported', 'partial'].includes(store.support(f).verdict))
+      const gaps = features.filter(f => ['unsupported', 'partial'].includes(store.status(f)))
+      const acknowledged = features.filter(f => store.status(f) === 'acknowledged')
       const blocking = gaps.filter(f => store.support(f).verdict === 'unsupported' && !store.mitigations(f).length)
-      return { p, id, usedBy: p.usedBy, features, gaps, blocking }
+      return { p, id, usedBy: p.usedBy, features, gaps, acknowledged, blocking }
     })
     type Node = PackageNode<(typeof rows)[number]>
     /** Number of distinct features of a package and of those nested under it, so that a folded gap still ranks its parent */
@@ -568,9 +584,10 @@ export class AuditView extends Component {
         .map(n => ({ ...n, children: sorted(n.children) }))
     const tree = sorted(nestPackages(rows))
     const chip = (id: string) => {
-      const handled = store.mitigations(id).length > 0
+      const acknowledged = store.isAcknowledged(id)
+      const handled = !acknowledged && store.mitigations(id).length > 0
       const s = store.support(id)
-      return `<a class="chip ${handled ? 'mitigated' : 'fill'}" ${handled ? '' : `style="${supportFill(s)}"`} title="${esc(supportShares(s))}" href="#/feature/${esc(id)}">${handled ? '✓ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
+      return `<a class="chip ${handled ? 'mitigated' : 'fill'}" ${handled ? '' : `style="${supportFill(s, acknowledged)}"`} title="${esc(supportShares(s, acknowledged))}" href="#/feature/${esc(id)}">${handled ? '✓ ' : acknowledged ? '☑ ' : ''}${esc(store.db.features[id]?.title ?? id)}</a>`
     }
     const listed = new Map(packages.map(p => [`${p.name}@${p.version}`, p]))
     const npmUrl = (id: string) => `https://www.npmjs.com/package/${id.replace(/@([^@]+)$/, '/v/$1')}`
@@ -588,7 +605,7 @@ export class AuditView extends Component {
       return `<div class="used-by">used by ${links.join(', ')}${more.length ? `<details><summary>+${more.length} more</summary>${more.join(', ')}</details>` : ''}</div>`
     }
     const renderNode = (node: Node, depth = 0, parent = '', shown = true): string => {
-      const { p, id, features, gaps } = node.item
+      const { p, id, features, gaps, acknowledged } = node.item
       const nested = descendants(node)
       const nestedGaps = nested.filter(r => r.gaps.length).length
       const open = this.unfolded.has(id)
@@ -600,7 +617,7 @@ export class AuditView extends Component {
           }</td>
           <td class="hide-sm">${p.files}</td>
           <td class="hide-sm">${features.length}</td>
-          <td>${gaps.length ? `<div class="chips">${gaps.map(chip).join('')}</div>` : '<span class="chip l-y">✓ none</span>'}</td>
+          <td>${gaps.length || acknowledged.length ? `<div class="chips">${[...gaps, ...acknowledged].map(chip).join('')}</div>` : '<span class="chip l-y">✓ none</span>'}</td>
         </tr>${node.children.map(c => renderNode(c, depth + 1, id, shown && open)).join('')}`
     }
     const table = (nodes: Node[]) => `<table>
@@ -627,9 +644,10 @@ export class AuditView extends Component {
     const findings = new Map((project.audit?.findings ?? []).map(f => [f.feature, f]))
     const ignored = (project.ignored ?? []).filter(id => findings.has(id))
     const title = (id: string) => store.db.features[id]?.title ?? id
+    const ORDER = ['unsupported', 'partial', 'unknown', 'acknowledged', 'supported']
     const rows = inventory
       .map(id => ({ id, s: store.support(id), f: findings.get(id), origin: store.origin(id)! }))
-      .sort((a, b) => ['unsupported', 'partial', 'unknown', 'supported'].indexOf(a.s.verdict) - ['unsupported', 'partial', 'unknown', 'supported'].indexOf(b.s.verdict) || title(a.id).localeCompare(title(b.id)))
+      .sort((a, b) => ORDER.indexOf(store.status(a.id)) - ORDER.indexOf(store.status(b.id)) || title(a.id).localeCompare(title(b.id)))
     return `
         <div class="head">
           <h3>Inventory of ${esc(project.name)} (${inventory.length})</h3>
@@ -650,7 +668,7 @@ export class AuditView extends Component {
                   .mitigations(id)
                   .map(m => `<span class="tag mitigation" title="${esc(describeMitigations([m]))}">${esc(MITIGATION_LABEL[m.type])}</span>`)
                   .join(' ')}</td>
-              <td>${supportBadge(s)}</td>
+              <td>${supportBadge(s, store.isAcknowledged(id))}</td>
               <td class="occ hide-sm">${whereFound(id) || '<span class="muted">—</span>'}</td>
               <td class="actions">${renderDecision(id)}</td>
             </tr>`,

@@ -4,6 +4,7 @@ import { store } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { renderDecision } from './decision'
+import { verdictBadge } from './verdict'
 import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { whereFound } from './occurrence'
@@ -129,7 +130,14 @@ export class BrowserView extends Component {
       }
       ${
         v.mitigated.length
-          ? `<section class="card"><h3>Missing, but handled or accepted</h3><table><tbody>${v.mitigated
+          ? `<section class="card"><h3>Missing, but handled by the code</h3><table><tbody>${v.mitigated
+              .map(id => `<tr><td>${title(id)}${where(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${renderDecision(id)}</td></tr>`)
+              .join('')}</tbody></table></section>`
+          : ''
+      }
+      ${
+        v.acknowledged.length
+          ? `<section class="card"><h3>${verdictBadge('acknowledged')}</h3><p class="small muted">Not fully supported, but you said that it is fine.</p><table><tbody>${v.acknowledged
               .map(id => `<tr><td>${title(id)}${where(id)}</td><td>${esc(describeMitigations(store.mitigations(id)))}</td><td class="action">${renderDecision(id)}</td></tr>`)
               .join('')}</tbody></table></section>`
           : ''

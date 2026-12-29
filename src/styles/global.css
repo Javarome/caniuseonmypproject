@@ -19,6 +19,9 @@
   --n: #c0392b;
   --n-soft: #fbe2df;
   --y-fill: color-mix(in srgb, var(--y) 38%, var(--surface));
+  /* Gaps the user acknowledged */
+  --k: #1b5e3b;
+  --k-fill: color-mix(in srgb, var(--k) 50%, var(--surface));
   --a-fill: color-mix(in srgb, var(--a) 38%, var(--surface));
   --n-fill: color-mix(in srgb, var(--n) 38%, var(--surface));
   --u: #6b7280;
@@ -46,6 +49,8 @@
     --n: #f0705f;
     --n-soft: #3d1d1a;
     --y-fill: color-mix(in srgb, var(--y) 50%, var(--surface));
+    --k: #20613d;
+    --k-fill: #17452b;
     --a-fill: color-mix(in srgb, var(--a) 50%, var(--surface));
     --n-fill: color-mix(in srgb, var(--n) 50%, var(--surface));
     --u: #9aa5b4;

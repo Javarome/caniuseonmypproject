@@ -8,7 +8,7 @@ import { icon } from './icons'
 import { describeMitigations } from './mitigation'
 import { occurrenceLink } from './occurrence'
 import { baselineLabel, fullTableLink } from './source'
-import { LEVEL_LABEL, supportBadge, verdictBadge } from './verdict'
+import { LEVEL_LABEL, levelDisplay, supportBadge, verdictBadge } from './verdict'
 import { renderTabs, TAB_STYLES, type Tab } from './tabs'
 import type { Finding } from '../audit/scan'
 import type { FeatureSupport, Level } from '../data/support'
@@ -86,7 +86,7 @@ export class FeatureDetail extends Component {
           <label class="status"><span class="small muted">Status in ${esc(store.project.name)}</span>${renderDecision(id)}</label>
         </div>
         <div class="top">
-          <span>${supportBadge(s)} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
+          <span>${supportBadge(s, store.isAcknowledged(id))} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
           <span class="small muted" title="Share of the project's targeted users with full support">
             Full support for <strong>${percent(s.supportedUsage, s.targetedUsage)}</strong> of targeted users
           </span>
@@ -151,6 +151,7 @@ export class FeatureDetail extends Component {
   }
 
   private renderSupport(s: FeatureSupport, full: { url: string; label: string }): string {
+    const acknowledged = store.status(s.id) === 'acknowledged'
     return `
         ${
           s.agents.length
@@ -162,11 +163,11 @@ export class FeatureDetail extends Component {
               .map(a => {
                 const agent = store.db.agents[a.agent]!
                 return `<tr>
-                  <td><strong>${esc(agent.name)}</strong><br><span class="badge l-${a.level}">${esc(LEVEL_LABEL[a.level])}</span></td>
+                  <td><strong>${esc(agent.name)}</strong><br><span class="badge ${levelDisplay(a.level, acknowledged).css}">${esc(levelDisplay(a.level, acknowledged).label)}</span></td>
                   <td><div class="versions">${a.targets
                     .map(
                       t =>
-                        `<span class="v l-${t.level}" title="${esc(`${agent.name} ${t.version}: ${LEVEL_LABEL[t.level]}${t.prefix ? ', prefixed' : ''}${t.disabled ? ', disabled by default' : ''}${t.polyfill ? ', polyfill available' : ''} — ${percent(t.usage, 100)} of users`)}">${esc(t.version)}${t.prefix ? '<sup>-x-</sup>' : ''}${t.disabled ? '<sup>⚑</sup>' : ''}${t.notes.length ? `<sup>${t.notes.map(esc).join(',')}</sup>` : ''}</span>`,
+                        `<span class="v ${levelDisplay(t.level, acknowledged).css}" title="${esc(`${agent.name} ${t.version}: ${LEVEL_LABEL[t.level]}${levelDisplay(t.level, acknowledged).css === 'l-k' ? ', acknowledged' : ''}${t.prefix ? ', prefixed' : ''}${t.disabled ? ', disabled by default' : ''}${t.polyfill ? ', polyfill available' : ''} — ${percent(t.usage, 100)} of users`)}">${esc(t.version)}${t.prefix ? '<sup>-x-</sup>' : ''}${t.disabled ? '<sup>⚑</sup>' : ''}${t.notes.length ? `<sup>${t.notes.map(esc).join(',')}</sup>` : ''}</span>`,
                     )
                     .join('')}</div></td>
                   <td class="since since-col">${a.since ? `${esc(agent.name)} ${esc(a.since)}` : '<span class="muted">—</span>'}</td>
@@ -176,7 +177,7 @@ export class FeatureDetail extends Component {
           </tbody>
         </table>
         <div class="legend">
-          <span class="v l-y">Supported</span><span class="v l-a">Partial</span><span class="v l-n">Not supported</span><span class="v l-u">Unknown</span>
+          <span class="v l-y">Supported</span>${acknowledged ? '<span class="v l-k">Acknowledged</span>' : '<span class="v l-a">Partial</span><span class="v l-n">Not supported</span>'}<span class="v l-u">Unknown</span>
           <span class="muted"><sup>-x-</sup> prefixed · <sup>⚑</sup> behind a flag · <sup>n</sup> see note n</span>
         </div>`
             : '<p class="muted">This project has no browser targets.</p>'
@@ -197,7 +198,7 @@ export class FeatureDetail extends Component {
     }
     const mitigations = store.mitigations(id)
     return `<p class="desc small muted">${finding.count.toLocaleString()} occurrence${finding.count > 1 ? 's' : ''} in ${finding.onlyInPackages ? `the dependencies of ${name}` : `${name}'s code${finding.packages ? ' and dependencies' : ''}`}${finding.count > finding.occurrences.length ? `, ${finding.occurrences.length} of them listed` : ''}${finding.kind === 'syntax' ? ' · syntax usually transpiled by build tools' : ''}</p>
-      ${mitigations.length ? `<p class="desc small">${verdictBadge('supported', 'handled')} ${esc(describeMitigations(mitigations))}</p>` : ''}
+      ${mitigations.length ? `<p class="desc small">${store.isAcknowledged(id) ? verdictBadge('acknowledged') : verdictBadge('supported', 'handled')} ${esc(describeMitigations(mitigations))}</p>` : ''}
       <ul class="evidence">${finding.occurrences.map(o => `<li>${occurrenceLink(o)}<br><code>${esc(o.snippet)}</code></li>`).join('')}</ul>
       ${finding.packages ? `<details ${finding.packages.length > 5 ? '' : 'open'}><summary class="small">Used by ${finding.packages.length === 1 ? 'one dependency' : `${finding.packages.length} dependencies`}</summary><p class="small">${finding.packages.map(p => `<code>${esc(p)}</code>`).join(', ')}</p></details>` : ''}`
   }

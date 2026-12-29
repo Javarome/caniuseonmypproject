@@ -2,9 +2,12 @@ import { parseFlags, rawFlagsAt, type Level } from '../data/support'
 import { isSingleVersion } from '../data/picker'
 import type { CaniuseDb, Target } from '../data/types'
 
+/** `k`: every gap was acknowledged by the user */
+export type RealityLevel = Level | 'k'
+
 export interface VersionReality {
   version: string
-  level: Level
+  level: RealityLevel
   usage: number
   targeted: boolean
   /** Features not supported in this version */
@@ -13,6 +16,8 @@ export interface VersionReality {
   partial: string[]
   /** Features not supported in this version, but polyfilled, feature-detected or degrading gracefully */
   mitigated: string[]
+  /** Features not or partially supported in this version, which the user said is fine */
+  acknowledged: string[]
   /** Features without support data in this browser */
   unknown: string[]
 }
@@ -27,6 +32,8 @@ export interface AgentReality {
   broken: VersionReality[]
   /** Targeted versions with only partial support for some features, or relying on mitigations */
   degraded: VersionReality[]
+  /** Targeted versions whose only gaps were acknowledged */
+  settled: VersionReality[]
 }
 
 export interface Reality {
@@ -45,12 +52,13 @@ export interface Reality {
   worksFullUsage: number
 }
 
-const RANK: Record<Level, number> = { y: 0, u: 1, a: 2, n: 3 }
+const RANK: Record<RealityLevel, number> = { y: 0, u: 1, k: 2, a: 3, n: 4 }
 
 /**
  * Computes where code using the given features actually works, compared with the declared targets.
  * Prefixed support counts as full when a CSS prefixer is used, partial otherwise.
  * Unsupported features listed in `mitigated` (polyfilled, feature-detected…) degrade instead of breaking.
+ * Gaps of the features in `acknowledged` are told apart, and do not count as problems.
  */
 export function computeReality(
   db: CaniuseDb,
@@ -58,6 +66,7 @@ export function computeReality(
   targets: Target[],
   prefixerUsed = false,
   mitigated: Set<string> = new Set(),
+  acknowledged: Set<string> = new Set(),
 ): Reality {
   const targeted = new Set(targets.map(t => `${t.agent} ${t.version}`))
   const agents: AgentReality[] = []
@@ -72,23 +81,27 @@ export function computeReality(
     const versions: VersionReality[] = []
     agent.versions.forEach((version, i) => {
       if (agent.released[i] === null) return
-      let level: Level = 'y'
+      let level: RealityLevel = 'y'
       const missing: string[] = []
       const partial: string[] = []
       const mitigatedHere: string[] = []
+      const acknowledgedHere: string[] = []
       const unknown: string[] = []
       for (const id of features) {
         const feature = db.features[id]
         if (!feature) continue
         const flags = parseFlags(rawFlagsAt(feature.stats[agentId], i))
-        let l = flags.level
+        let l: RealityLevel = flags.level
         if (l === 'y' && flags.prefix && !prefixerUsed) l = 'a'
         // Unknown support is not counted as a blocker
         if (l === 'u') {
           unknown.push(id)
           continue
         }
-        if (l === 'n' && mitigated.has(id)) {
+        if (l !== 'y' && acknowledged.has(id)) {
+          acknowledgedHere.push(id)
+          l = 'k'
+        } else if (l === 'n' && mitigated.has(id)) {
           mitigatedHere.push(id)
           l = 'a'
         } else if (l === 'n') missing.push(id)
@@ -97,8 +110,8 @@ export function computeReality(
       }
       const usage = agent.usage[i] ?? 0
       const isTargeted = targeted.has(`${agentId} ${version}`)
-      versions.push({ version, level, usage, targeted: isTargeted, missing, partial, mitigated: mitigatedHere, unknown })
-      const works = level === 'y' || level === 'a'
+      versions.push({ version, level, usage, targeted: isTargeted, missing, partial, mitigated: mitigatedHere, acknowledged: acknowledgedHere, unknown })
+      const works = level !== 'n'
       if (works) worksUsage += usage
       if (works && unknown.length) unverifiedUsage += usage
       if (level === 'y') worksFullUsage += usage
@@ -116,6 +129,7 @@ export function computeReality(
       worksFrom,
       broken: versions.filter(v => v.targeted && v.level === 'n'),
       degraded: versions.filter(v => v.targeted && v.level === 'a'),
+      settled: versions.filter(v => v.targeted && v.level === 'k'),
     })
   }
   return { agents, declaredUsage, declaredWorkingUsage, declaredFullUsage, worksUsage, unverifiedUsage, worksFullUsage }

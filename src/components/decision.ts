@@ -14,9 +14,9 @@ export function describeDecision(id: string): string {
     case 'used':
       return `You added it: ${name} is checked against it${store.project.audit ? ', though the audit did not detect it' : ''}.${undo}`
     case 'handled':
-      return `You marked it as handled: where it is missing, the code of ${name} works without it. It no longer counts as breaking.${undo}`
+      return `You marked it as handled: where it is missing, the code of ${name} works without it. It counts as acknowledged, no longer as not supported.${undo}`
     case 'accepted':
-      return `You accepted that it does not work where it is missing. It no longer counts as breaking.${undo}`
+      return `You accepted that it does not work where it is missing. It counts as acknowledged, no longer as not supported.${undo}`
     case 'auto':
       return store.isDetected(id)
         ? `The audit found it in ${name}. Change the status if that is wrong, or if you already deal with the browsers that miss it.`
@@ -34,7 +34,7 @@ export function renderDecision(id: string): string {
       audited ? 'Correct the audit' : 'Change to',
       [detected ? ['unused', 'Not used: false positive'] : ['used', audited ? 'Used: missed by the audit' : 'Used']],
     ],
-    ['Where browsers miss it', [['handled', 'Used, handled where missing'], ['accepted', 'Used, accepted where missing']]],
+    ['Acknowledged', [['handled', 'Used, handled where missing'], ['accepted', 'Used, accepted where missing']]],
   ]
   const current = store.decision(id)
   const title = store.db.features[id]?.title ?? id

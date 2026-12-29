@@ -7,7 +7,9 @@ import type { AuditRecord, CaniuseDb, Project } from '../data/types'
 const STORAGE_KEY = 'caniuseonmyproject:v1'
 const LEGACY_KEY = 'projects'
 
-export type VerdictFilter = Verdict | 'all'
+/** Verdict of a feature, unless the user said that its gaps are fine */
+export type Status = Verdict | 'acknowledged'
+export type VerdictFilter = Status | 'all'
 
 /** Tabs of the audit result */
 export type AuditTab = 'reality' | 'findings' | 'dependencies' | 'inventory'
@@ -210,6 +212,16 @@ export class Store extends EventTarget {
     return this.isDetected(featureId) ? 'auto' : 'used'
   }
 
+  /** Whether the user said that the feature is fine where it is not supported */
+  isAcknowledged(featureId: string): boolean {
+    return ['handled', 'accepted'].includes(this.decision(featureId))
+  }
+
+  status(featureId: string): Status {
+    const { verdict } = this.support(featureId)
+    return ['unsupported', 'partial'].includes(verdict) && this.isAcknowledged(featureId) ? 'acknowledged' : verdict
+  }
+
   /** Records what the user says about a feature, instead of any previous decision */
   decide(featureId: string, decision: Decision) {
     const p = this.project
@@ -316,10 +328,11 @@ export class Store extends EventTarget {
   /** Where the project's code works, compared with its targets */
   get reality(): Reality {
     const { ids } = this.checkedFeatures()
+    const acknowledged = ids.filter(id => this.isAcknowledged(id))
     const mitigated = ids.filter(id => this.mitigations(id).length)
     const prefixerUsed = !!this.project.audit?.tooling.prefixers.length
-    const key = JSON.stringify([this.project.query, ids, mitigated, prefixerUsed])
-    if (this.realityCache?.key !== key) this.realityCache = { key, result: computeReality(this.db, ids, this.targets.targets, prefixerUsed, new Set(mitigated)) }
+    const key = JSON.stringify([this.project.query, ids, mitigated, acknowledged, prefixerUsed])
+    if (this.realityCache?.key !== key) this.realityCache = { key, result: computeReality(this.db, ids, this.targets.targets, prefixerUsed, new Set(mitigated), new Set(acknowledged)) }
     return this.realityCache.result
   }
 

@@ -177,6 +177,11 @@ label {
   background: var(--y-soft);
   color: var(--y);
 }
+.v-acknowledged,
+.l-k {
+  background: var(--k);
+  color: #fff;
+}
 .v-partial,
 .l-a {
   background: var(--a-soft);

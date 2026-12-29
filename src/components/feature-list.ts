@@ -1,16 +1,16 @@
 import { searchFeatures } from '../data/search'
-import { byMissingShare, type FeatureSupport, type Verdict } from '../data/support'
+import { byMissingShare, type FeatureSupport } from '../data/support'
 import { formatVersions } from '../data/targets'
-import { store, type VerdictFilter } from '../state/store'
+import { store, type Status, type VerdictFilter } from '../state/store'
 import { esc, percent } from '../util/html'
 import { Component } from './base'
 import { icon } from './icons'
 import { whereFoundText } from './occurrence'
 import { sourceTags } from './source'
-import { LEVEL_LABEL, supportBadge, supportFill, supportShares, VERDICT_ICON, VERDICT_LABEL } from './verdict'
+import { levelDisplay, supportBadge, supportFill, supportShares, VERDICT_ICON, VERDICT_LABEL } from './verdict'
 
 const PAGE = 100
-const VERDICTS: Verdict[] = ['supported', 'partial', 'unsupported', 'unknown']
+const VERDICTS: Status[] = ['supported', 'acknowledged', 'partial', 'unsupported', 'unknown']
 
 /** Searchable list of caniuse features with their support verdict for the current project */
 export class FeatureList extends Component {
@@ -72,9 +72,9 @@ export class FeatureList extends Component {
     // A search also finds the features that the project does not use yet, after those it uses
     if (onlyUsed) ids = [...ids.filter(id => used.has(id)), ...(searching ? ids.filter(id => !used.has(id)) : [])]
     const supports = ids.map(id => store.support(id))
-    const counts = Object.fromEntries(VERDICTS.map(v => [v, 0])) as Record<Verdict, number>
-    for (const s of supports) counts[s.verdict]++
-    const filtered = ui.verdict === 'all' ? supports : supports.filter(s => s.verdict === ui.verdict)
+    const counts = Object.fromEntries(VERDICTS.map(v => [v, 0])) as Record<Status, number>
+    for (const s of supports) counts[store.status(s.id)]++
+    const filtered = ui.verdict === 'all' ? supports : supports.filter(s => store.status(s.id) === ui.verdict)
     // Array.sort is stable: equal shares keep the relevance/name order
     const sorted = ui.sort === 'missing' ? [...filtered].sort(byMissingShare) : filtered
     const split = onlyUsed && searching
@@ -128,10 +128,12 @@ export class FeatureList extends Component {
     const settled = supports.filter(s => ['unsupported', 'partial'].includes(s.verdict) && store.mitigations(s.id).length)
     const failing = supports.filter(s => s.verdict === 'unsupported' && !settled.includes(s))
     const partial = supports.filter(s => s.verdict === 'partial' && !settled.includes(s))
-    const settledText = settled.length ? ` <span class="muted">(${settled.length} not fully supported, but handled or accepted)</span>` : ''
+    const acknowledged = settled.filter(s => store.isAcknowledged(s.id)).length
+    const handled = settled.length - acknowledged
+    const settledText = settled.length ? ` <span class="muted">(${[acknowledged ? `${acknowledged} acknowledged` : '', handled ? `${handled} not fully supported, but handled by the code` : ''].filter(Boolean).join(', ')})</span>` : ''
     const text =
       !failing.length && !partial.length
-        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} <span class="t-y">${settled.length ? 'supported or handled' : 'supported'}</span> by its targets${settledText}.`
+        ? `${supports.length > 1 ? `All ${supports.length} features` : 'The feature'} used by <strong>${esc(store.project.name)}</strong> ${supports.length > 1 ? 'are' : 'is'} <span class="t-y">${settled.length ? 'supported or settled' : 'supported'}</span> on its targets${settledText}.`
         : `<strong>${esc(store.project.name)}</strong> uses ${supports.length} feature${supports.length > 1 ? 's' : ''}: ${failing.length ? `<span class="t-n">${failing.length} not supported</span>` : ''}${failing.length && partial.length ? ', ' : ''}${partial.length ? `<span class="t-a">${partial.length} partially supported</span>` : ''}${settledText}.`
     const problems = [...failing, ...partial]
       .map(s => {
@@ -145,12 +147,14 @@ export class FeatureList extends Component {
 
   private renderRow(s: FeatureSupport, used: boolean): string {
     const f = store.db.features[s.id]!
+    const acknowledged = store.isAcknowledged(s.id)
     const chips = s.agents
       .filter(a => a.level !== 'y')
       .map(a => {
         const agent = store.db.agents[a.agent]!
         const bad = a.targets.filter(t => t.level === a.level).map(t => t.version)
-        return `<span class="chip l-${a.level}" title="${esc(LEVEL_LABEL[a.level])}">${esc(agent.abbr)} ${esc(formatVersions(agent.versions, bad))}</span>`
+        const { css, label } = levelDisplay(a.level, acknowledged)
+        return `<span class="chip ${css}" title="${esc(label)}">${esc(agent.abbr)} ${esc(formatVersions(agent.versions, bad))}</span>`
       })
     const prefixed = s.agents.filter(a => a.prefix).map(a => store.db.agents[a.agent]!.abbr)
     if (prefixed.length) chips.push(`<span class="chip prefix" title="Needs a vendor prefix">prefix: ${esc(prefixed.join(', '))}</span>`)
@@ -160,7 +164,7 @@ export class FeatureList extends Component {
         <a class="title" href="#/feature/${esc(s.id)}">${esc(f.title)}${sourceTags(f)}${used && store.origin(s.id) !== 'manual' ? ' <span class="audit-tag" title="Detected by the code audit">audit</span>' : ''}</a>
         <span class="right">
           ${used || !store.inventory().length ? '' : '<span class="small muted">not used</span>'}
-          ${supportBadge(s)}
+          ${supportBadge(s, acknowledged)}
         </span>
         ${chips.length ? `<span class="meta">${chips.join('')}</span>` : ''}
       </li>`

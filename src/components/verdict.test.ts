@@ -34,6 +34,13 @@ describe('supportBadge', () => {
     expect(html).toContain('2 versions')
     expect(html).toContain('no measured usage')
   })
+  it('shows acknowledged gaps in another color', () => {
+    const html = supportBadge(support({}), true)
+    expect(html).toContain('Acknowledged for 1.3%')
+    expect(html).toContain('var(--k)')
+    expect(html).not.toContain('var(--n)')
+    expect(supportBadge(support({ verdict: 'supported', failing: 0 }), true)).toContain('Supported')
+  })
   it('handles partial support the same way', () => {
     expect(supportBadge(support({ verdict: 'partial', failing: 0, unsupportedUsage: 0, partialCount: 1, partialUsage: 0 }))).toContain('Partial for &lt;0.1%')
   })

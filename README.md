@@ -46,7 +46,7 @@ caniuse.com tells you whether a feature is available *in general*.
   Git, compiled files, examples, and code importing Node.js modules. The files to scan are **shown for approval** first,
   and update as the exclusions are edited. In Chromium browsers a local folder is opened with `showDirectoryPicker()`,
   which reads `node_modules` only for the packages needed; others confirm the file count of the whole folder first.
-  A menu on each feature corrects the audit (false positive, missed feature) or settles its gaps (handled, accepted), and survives
+  A menu on each feature corrects the audit (false positive, missed feature) or settles its gaps (handled, accepted: shown as **acknowledged**), and survives
   later audits. Everything runs in the browser (GitHub API, 2 requests per audit).
 - **Told when the repository changed** since its audit, in a way that may change its result: files it scans, version of an audited
   dependency (from the lockfile, or the ranges of `package.json` without one), targets or build tools. One click updates the audit.

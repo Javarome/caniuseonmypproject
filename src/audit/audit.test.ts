@@ -387,6 +387,13 @@ describe('reality', () => {
     expect(r.declaredWorkingUsage).toBe(r.declaredUsage)
     expect(r.declaredFullUsage).toBe(0)
   })
+  it('tells acknowledged gaps apart', () => {
+    const targets = [{ agent: 'firefox', version: '115' }]
+    const ff = (features: string[], mitigated: string[] = []) => computeReality(db, features, targets, false, new Set(mitigated), new Set(['css-has'])).agents.find(a => a.agent === 'firefox')!
+    const alone = ff(['css-has'], ['css-has'])
+    expect([alone.broken.length, alone.degraded.length, alone.settled.length]).toEqual([0, 0, 1])
+    expect(alone.settled[0]).toMatchObject({ level: 'k', acknowledged: ['css-has'], mitigated: [], missing: [] })
+  })
   it('does not count mitigated features as breaking', () => {
     const r = computeReality(db, ['css-has'], [{ agent: 'firefox', version: '115' }], false, new Set(['css-has']))
     const ff = r.agents.find(a => a.agent === 'firefox')!
