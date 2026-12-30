@@ -83,7 +83,7 @@ export class FeatureDetail extends Component {
       <article class="card">
         <div class="top">
           <h2>${esc(f.title)}</h2>
-          <label class="status"><span class="small muted">Status in ${esc(store.project.name)}</span>${renderDecision(id)}</label>
+          <label class="status"><span class="small muted">Status for ${esc(store.project.name)}</span>${renderDecision(id)}</label>
         </div>
         <div class="top">
           <span>${supportBadge(s, store.isAcknowledged(id))} <span class="small muted">for <strong>${esc(store.project.name)}</strong></span></span>
