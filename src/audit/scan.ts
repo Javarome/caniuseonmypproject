@@ -253,7 +253,7 @@ export class CompiledRules {
  * Bump when files are scanned differently or when rules are fixed: cached scans are discarded, and the site proposes to
  * update the audits made before. Changes of MDN data alone do not need it.
  */
-export const DETECTION_VERSION = 7
+export const DETECTION_VERSION = 8
 
 /** Fingerprint of the detection rules (FNV-1a), to tell whether a cached scan is still valid */
 function fingerprint(rules: CompiledRules): string {
@@ -287,6 +287,18 @@ export interface FileScan {
 }
 
 /** The start of a line, or what surrounds the match in long (minified) lines */
+/**
+ * Where the feature itself is in what a rule matched, which may start lines before: at the tag of an attribute,
+ * or at the end of the previous CSS declaration.
+ */
+function startOfUse(m: RegExpExecArray | RegExpMatchArray): number {
+  const text = m[0]
+  const skipped = text.startsWith('<')
+    ? text.search(/\s[^\s=]+(?:\s*=\s*["']?[^\s"']*)?$/) + 1
+    : text.match(/^[\s;{}]+(?=\S)/)?.[0].length ?? 0
+  return m.index! + skipped
+}
+
 function snippetAt(line: string, column: number): string {
   const text = line.trim()
   if (text.length <= MAX_SNIPPET) return text
@@ -321,13 +333,13 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
     if (rule.block) {
       for (const m of code.matchAll(/\{([^{}]*)\}/g)) {
         const block = m[1]!
-        if (rule.pattern.test(block) && (rule.all ?? []).every(p => p.test(block))) record(rule, m.index!)
+        if (rule.pattern.test(block) && (rule.all ?? []).every(p => p.test(block))) record(rule, m.index! + 1 + startOfUse(rule.pattern.exec(block)!))
       }
       continue
     }
     if (rule.owned && rule.pattern.test(code) && rule.owned.test(code)) continue
     rule.global.lastIndex = 0
-    for (const m of code.matchAll(rule.global)) record(rule, m.index!)
+    for (const m of code.matchAll(rule.global)) record(rule, startOfUse(m))
   }
   const words = wordsOf(code)
   const candidates = [...rules.unfiltered]
@@ -368,7 +380,7 @@ export function scanFile(rules: CompiledRules, path: string, content: string): F
     const code = codeFor(rule.kind)
     if (!rule.lang.includes(lang) || !rule.pattern.test(code) || rule.owned?.test(code)) continue
     rule.global.lastIndex = 0
-    for (const m of code.matchAll(rule.global)) record(rule, m.index!)
+    for (const m of code.matchAll(rule.global)) record(rule, startOfUse(m))
   }
   return { findings: [...findings.values()], members: [...members.values()], defines: [...defined].filter(([, own]) => own).map(([name]) => name), ...scanMitigations(rules, lang, code, starts, words) }
 }

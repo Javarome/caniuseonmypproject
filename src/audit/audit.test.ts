@@ -25,6 +25,21 @@ describe('rules', () => {
   })
 })
 
+describe('lines of uses', () => {
+  const linesOf = (path: string, content: string, feature: string) => {
+    const s = new Scanner(rulesFromDb(db))
+    s.scan(path, content)
+    return s.results([]).find(f => f.feature === feature)?.occurrences.map(o => [o.line, o.snippet])
+  }
+  it('are those of the attribute, not of its tag', () => {
+    expect(linesOf('a.mjs', 'const t = `<input id="input"\n  autocomplete="off" autocapitalize="off"\n  spellcheck="false">`', 'wf-autocapitalize'))
+      .toEqual([[2, 'autocomplete="off" autocapitalize="off"']])
+  })
+  it('are those of the tag for an element', () => {
+    expect(linesOf('a.html', '<p>\n<dialog\n  id="a"></dialog>', 'dialog')).toEqual([[2, '<dialog']])
+  })
+})
+
 describe('polyfills', () => {
   it('only reference existing features', async () => {
     const { POLYFILL_PACKAGES } = await import('./mitigations')
